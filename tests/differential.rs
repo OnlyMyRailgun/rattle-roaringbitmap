@@ -57,6 +57,11 @@ impl Cases {
         self.record(&[2, id as u32, x, set.contains(&x) as u32, set.len() as u32]);
     }
 
+    fn optimize(&mut self, id: usize, expected_runs: u32) {
+        self.record(&[5, id as u32, expected_runs]);
+        self.check(id);
+    }
+
     fn check(&mut self, id: usize) {
         self.record(&[3, id as u32]);
         snapshot(&mut self.data, &self.sets[id]);
@@ -286,6 +291,42 @@ fn sparse_overlap(c: &mut Cases) {
     }
 }
 
+// Compare runs in both operand positions against ordered sets. Include
+// boundaries between words, disjoint spans, nesting and coincident edges.
+fn run_containers(c: &mut Cases) {
+    let full = c.blocks(&[(0, 0..65536)]);
+    let split = c.blocks(&[(0, 0..63), (0, 64..128), (0, 65000..65536)]);
+    let middle = c.blocks(&[(0, 5..63), (0, 80..1024), (0, 1025..65000)]);
+    let array = c.blocks(&[(0, 60..68), (0, 1000..1008), (0, 65530..65536)]);
+    let even = c.empty();
+    for x in (0..65536).step_by(2) {
+        c.insert(even, x);
+    }
+    c.optimize(even, 0);
+    for a in [full, split, middle] {
+        c.optimize(a, 1);
+        c.optimize(a, 1);
+    }
+    for a in [full, split, middle] {
+        for b in [full, split, middle, array, even] {
+            c.check_ops(a, b);
+            c.check_ops(b, a);
+        }
+    }
+    for x in [0, 63, 64, 1024, 65535] {
+        c.insert(split, x);
+        c.remove(split, x);
+        c.remove(split, x);
+        c.check(split);
+    }
+    // Split a long run until it no longer fits in 8192 bytes.
+    for x in (1..4096).step_by(2) {
+        c.remove(full, x);
+    }
+    c.optimize(full, 0);
+    c.check_ops(full, split);
+}
+
 fn main() {
     let mut c = Cases::default();
     word_and_key_boundaries(&mut c);
@@ -297,6 +338,7 @@ fn main() {
     sparse_masks(&mut c);
     sparse_tails(&mut c);
     sparse_overlap(&mut c);
+    run_containers(&mut c);
 
     let mut out = io::stdout().lock();
     out.write_all(&(c.sets.len() as u32).to_le_bytes()).unwrap();

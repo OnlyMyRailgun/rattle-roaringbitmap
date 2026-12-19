@@ -28,7 +28,9 @@ impl Cases {
         let dense = self.read() as usize;
         assert_eq!(bits.len(), n as u64);
         assert_eq!(bits.is_empty(), n == 0);
-        assert_eq!(bits.container_counts(), (arrays, dense));
+        let (a, d) = bits.container_counts();
+        assert!(a <= arrays && d <= dense);
+        assert_eq!(a + d + bits.run_container_count(), arrays + dense);
         let values = bits.to_vec();
         assert_eq!(values.len(), n);
         for i in 0..n {
@@ -74,6 +76,18 @@ fn main() {
                 cases.check(&a.union(b));
                 cases.check(&a.intersection(b));
                 cases.check(&a.difference(b));
+            }
+            5 => {
+                let set = &mut sets[id];
+                let before = set.run_container_count();
+                let expected = cases.read() as usize;
+                assert_eq!(set.run_optimize(), before != expected);
+                assert_eq!(set.run_container_count(), expected);
+                let bytes = set.serialize();
+                assert_eq!(bytes.len(), set.serialized_size());
+                let restored = RoaringBitmap::deserialize(&bytes).unwrap();
+                assert_eq!(restored.to_vec(), set.to_vec());
+                sets[id] = restored;
             }
             _ => panic!("invalid oracle record"),
         }

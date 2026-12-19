@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Exchange portable records with the three reference drivers. Uncompressed
+//! lists of unsigned little-endian u32 values are the independent oracle.
+#![dialect(Rust)]
+
+mod bitmap;
+mod container;
+mod word;
+
+use bitmap::RoaringBitmap;
+
+#[unconfined]
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let command = args.next().unwrap();
+    let input = std::fs::read(&args.next().unwrap()).unwrap();
+    let path = args.next().unwrap();
+    let mut out = Vec::new();
+    if command == "decode" {
+        let set = RoaringBitmap::deserialize(&input).unwrap();
+        for x in set.to_vec() {
+            out.extend_from_slice(&x.to_le_bytes());
+        }
+    } else {
+        assert!(command == "encode" || command == "optimize");
+        assert_eq!(input.len() % 4, 0);
+        let mut set = RoaringBitmap::new();
+        for i in 0..input.len() / 4 {
+            let p = 4 * i;
+            set.insert(u32::from_le_bytes([input[p], input[p + 1], input[p + 2], input[p + 3]]));
+        }
+        if command == "optimize" {
+            set.run_optimize();
+        }
+        out = set.serialize();
+        assert_eq!(out.len(), set.serialized_size());
+    }
+    std::fs::write(&path, &out).unwrap();
+}

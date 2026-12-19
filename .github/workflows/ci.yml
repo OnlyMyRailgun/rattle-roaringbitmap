@@ -52,3 +52,6 @@ jobs:
 
       - name: Check benchmark driver against a Python set
         run: make bench-smoke
+
+      - name: Exchange portable bitmaps with CRoaring, roaring-rs and Java
+        run: make interop
