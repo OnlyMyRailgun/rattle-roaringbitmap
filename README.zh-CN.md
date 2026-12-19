@@ -9,6 +9,7 @@
   · <a href="https://onlymyrailgun.github.io/rattle-roaringbitmap/article.zh.html">技术文章</a>
   · <a href="#性能实测">性能实测</a>
   · <a href="#用法">用法</a>
+  · <a href="#便携存储">便携存储</a>
   · <a href="#证明范围">证明范围</a>
   · <a href="#本地运行">本地运行</a>
   · <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/releases">版本发布</a>
@@ -18,7 +19,7 @@
 
 **数组和位图相互转换时，集合成员保持不变。** [AnTT](https://github.com/anthropics/rattle/tree/main/antt) 已在库的两段转换循环上检查了这条性质，还验证了[部分 SIMD 操作](#证明范围)。
 
-这是面向 **x86-64 Linux（支持 AVX2）** 的研究项目。目前支持内存中的数组和位图容器，尚未实现游程容器、标准序列化和 64 位键。
+这是面向 **x86-64 Linux（支持 AVX2）** 的研究项目。**v0.3.0** 新增[标准序列化和游程容器](docs/portable.md)，目前支持 32 位键。
 
 ## 性能实测
 
@@ -75,9 +76,27 @@ fn main() {
 
 ## 加入第 4,097 个元素时会发生什么？
 
-高 16 位决定容器，低 16 位标识容器内的成员。一个容器有 4,096 个值时，数组的数据占 8 KiB，恰好等于 1,024 个 64 位字组成的位图。再插入一个新值，容器就会切换为位图。删回 4,096 个值时，它又会转回数组。`container_counts()` 依次返回数组和位图容器的数量。
+高 16 位决定容器，低 16 位标识容器内的成员。默认插入策略使用数组和位图两种容器。一个容器有 4,096 个值时，数组的数据占 8 KiB，恰好等于 1,024 个 64 位字组成的位图。再插入一个新值，容器就会切换为位图。删回 4,096 个值时，它又会转回数组。`container_counts()` 依次返回数组和位图容器的数量。
 
 ![在 42 号容器中插入 3 后，数组切换为位图。删除 3 后切回数组。两次转换都保留了元素 5。](docs/assets/containers.svg)
+
+## 便携存储
+
+调用 `run_optimize()` 可以把连续的值压缩成游程，再用 `serialize()` 写出标准 Roaring 记录。单个容器内连续 65,536 个值的编码从 8,208 字节缩小到 15 字节。若只保留偶数，编码仍为 8,208 字节。`container_counts()` 仍只统计数组和位图容器，游程容器数量由 `run_container_count()` 返回。
+
+```rust
+let mut ids = RoaringBitmap::new();
+for x in 0u32..65_536 {
+    ids.insert(x);
+}
+assert!(ids.run_optimize());
+let bytes = ids.serialize();
+assert_eq!(bytes.len(), 15);
+let restored = RoaringBitmap::deserialize(&bytes).unwrap();
+assert_eq!(restored.len(), 65_536);
+```
+
+连续存放多条记录时，使用 `deserialize_prefix` 读取第一条并获取已消耗的字节数。详见[格式和 API 文档](docs/portable.md)及[与 C、Rust、Java 的互操作测试](tests/interop/check.py)。
 
 ## 证明范围
 
@@ -88,8 +107,10 @@ fn main() {
 | 位图转数组 | `unpack` 从 1,024 个字中读出所有成员，结果严格递增且无重复 | [排序引理](specs/Lib.antt) · [循环证明](proofs/Lib.antt) |
 | 稠密容器 SIMD | 两个输入容器有效时，输出的 65,536 位都满足相应集合运算的语义 | [实现](src/container/dense.rt) · [证明](proofs/Dense.antt) |
 | 稀疏容器 SIMD | 八路匹配掩码中的每一位都能正确判断对应值是否出现在对侧数据块中 | [实现](src/container/sparse.rt) · [证明](proofs/Sparse.antt) |
+| 稀疏输出 | 重排按原顺序保留选中值，写入时消除相邻重复。八路归并网络合并有序输入后保持排序及每个值的出现次数 | [重排](proofs/Compact.antt) · [归并](proofs/Merge.antt) |
+| 游程和便携格式 | 游程转位图的成员关系、偏移表规则、头部长度和小端整数读取 | [游程](proofs/Runs.antt) · [读取](proofs/Portable.antt) |
 
-完整公开 API 的功能正确性仍待证明。切换时机、计数、目录合并、稀疏数组筛选写入及并集、尾部处理和混合容器运算由[原生测试](src/main.rt)与[差分测试](tests/differential.rt)覆盖。Rattle 是未经安全审计的研究预览版，使用前请阅读[信任假设与已知局限](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md)。
+完整公开 API 的功能正确性仍待证明。切换时机、计数、目录合并、跨块推进、尾部处理、混合容器运算、游程编辑和完整编解码过程由[原生测试](src/main.rt)与[差分测试](tests/differential.rt)覆盖。Rattle 是未经安全审计的研究预览版，使用前请阅读[信任假设与已知局限](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md)。
 
 **试着让证明失败。** 运行 `make rejection`，脚本会在临时副本中把并集的按位或改成按位与，检查 AnTT 是否拒绝错误实现。另一个测试把数组里的每个值都写入第 0 位，检查转换证明能否发现错误。
 
@@ -124,14 +145,15 @@ make bench-smoke
 | 命令 | 用途 |
 |---|---|
 | `make native` | 开启证明检查，编译并运行[原生测试](src/main.rt) |
-| `make check` | 检查库的证明和类型，运行原生测试、含 2 万次混合操作的差分测试，以及两组证明拒绝测试 |
+| `make check` | 检查库的证明和类型，运行原生测试、含 2 万次混合操作的差分测试，以及五组证明拒绝测试 |
 | `make release` | 开启 O3 优化，重新检查证明并运行原生测试 |
 | `make bench-smoke` | 在合成稀疏数据上，用 Python 集合核对 Rattle 基准程序的累计元素数和查询命中数 |
+| `make interop` | 用 C、Rust 和 Java 三个实现[双向读写便携格式](docs/portable.md#reproduce-the-checks)，并核对官方样本 |
 | `make benchmark` | 默认运行 9 轮 Rattle、Rust 和 C 三方对比，另需安装[基准测试依赖](bench/SIMD.md#reproduce) |
 
 [Rust 测试程序](tests/differential.rs) 用 `BTreeSet` 生成预期结果。[Rattle 程序](tests/differential.rt) 在通过证明检查的优化构建中重放操作，逐项核对成员、顺序、数量和返回值。
 
-要复现本页表格，请使用包含 `v0.1.0` 标签的 Git 仓库，按[四个程序的对照步骤](bench/SIMD.md#reproduce)运行。
+要复现本页表格，请在包含 `v0.1.0` 标签的 Git 仓库中检出 `v0.2.0`，按[四个程序的对照步骤](bench/SIMD.md#reproduce)运行。
 
 ## 许可证
 

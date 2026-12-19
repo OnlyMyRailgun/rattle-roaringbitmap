@@ -149,7 +149,10 @@ static PACK: [[u128; 16]; 16] = [
 ];
 
 #[inline(always)]
-fn compact(v: u16x8, mask: u64) -> u16x8 {
+#[total]
+fn compact(v: u16x8, mask: u64) -> u16x8
+    ensures { specs.compressed v mask result }
+{
     let indices = PACK[((mask >> 4) & 15) as usize][(mask & 15) as usize];
     let order = u8x16::from_array(indices.to_le_bytes());
     u16x8::from_le_bytes(v.to_le_bytes().swizzle_dyn(order))
@@ -205,7 +208,10 @@ fn filter_blocks(a: &[u16], b: &[u16], difference: bool) -> Vec<u16> {
 // A bitonic merge network. Reverse the second sorted block, then compare
 // at distances 8, 4, 2 and 1. Each shuffle groups the next eight pairs.
 #[inline(always)]
-fn merge8(a: u16x8, b: u16x8) -> (u16x8, u16x8) {
+#[total]
+fn merge8(a: u16x8, b: u16x8) -> (u16x8, u16x8)
+    ensures { specs.merged a b (result.0 ++ result.1) }
+{
     let rev = b.reverse();
     let x = a.simd_min(rev);
     let y = a.simd_max(rev);
@@ -227,7 +233,13 @@ fn merge8(a: u16x8, b: u16x8) -> (u16x8, u16x8) {
 
 // Drop duplicates within the vector and across the preceding block.
 #[inline(always)]
-fn emit(v: u16x8, last: u16, out: &mut [u16]) -> usize {
+fn emit(v: u16x8, last: u16, out: &mut [u16]) -> usize
+    total_if { 8 ≤ length out.old }
+    panics_only_if { length out.old < 8 }
+    ensures { result ≤ 8 }
+    ensures prefix { take result out.new ≡ specs.unique v last }
+    ensures suffix { drop 8 out.new ≡ drop 8 out.old }
+{
     let before = v.rotate_elements_right::<1>();
     let mask = (v.simd_ne(before).to_bitmask() & 0xfe) | ((v[0] != last) as u64);
     compact(v, mask).copy_to_slice(out);

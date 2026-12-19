@@ -1,0 +1,52 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Runs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_or, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.rattle_roaringbitmap.crate.needs use container-runs-interval_mask-returns-goal,
+    container-runs-add_interval-loop-i-preserved-goal, container-runs-to_words-loop-r-init-goal,
+    container-runs-to_words-loop-r-preserved-goal, container-runs-to_words-returns-clause-membership-goal
+from native.Bits use test_bit-bit_and, test_bit-mod-two-pow, test_bit-mul-two-pow,
+    test_bit-div-two-pow, test_bit-two-pow-sub-one,
+    test_bit-bit_or, zero-test_bit
+from native.List use get_elem?-eq-get_or, get_or-eq_default, get_or-replicate, get_or-set-ne, get_or-set_same, lengths
+from Rattle.rattle_roaringbitmap.specs use member, in_runs
+
+pub container-runs-interval_mask-returns {𝓁} : container-runs-interval_mask-returns-goal {𝓁}
+container-runs-interval_mask-returns k j h =
+    rw (test_bit-bit_and, test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-div-two-pow)
+      (grind_qf (test_bit-two-pow-sub-one 64 (j - k.if-i-div.lo),
+        test_bit-two-pow-sub-one 64 (k.if-i-div-2.hi + j)))
+
+pub container-runs-add_interval-loop-i-preserved {𝓁} : container-runs-add_interval-loop-i-preserved-goal {𝓁}
+unfolding member
+container-runs-add_interval-loop-i-preserved k =
+    let old = k.loop-i.words in
+    let i = k.loop-i.i in
+    let mask = k.interval_mask-bits.result in
+    let w = k.element-words.value in
+    (grind (lengths), λ x. grind_qf (
+        get_elem?-eq-get_or old 0 k.check_bound.ensures.value,
+        get_or-set_same old i (bit_or w mask) 0 k.check_bound.ensures.value,
+        get_or-set-ne old i (x / 64) (bit_or w mask) 0,
+        test_bit-bit_or w mask (x % 64), k.loop-i.invariant.1 x,
+        k.interval_mask-bits.ensures.value (x % 64) omega))
+
+pub container-runs-to_words-loop-r-init {𝓁} : container-runs-to_words-loop-r-init-goal {𝓁}
+unfolding member
+container-runs-to_words-loop-r-init k =
+    (k.vec!from_zero-words.ensures.len, λ y. grind_qf (
+        get_or-replicate {A = ℕ} 0 0 {i = y / 64} 1024,
+        get_or-eq_default k.vec!from_zero-words.result 0 {n = y / 64},
+        zero-test_bit (y % 64)))
+
+pub container-runs-to_words-loop-r-preserved {𝓁} : container-runs-to_words-loop-r-preserved-goal {𝓁}
+unfolding in_runs
+container-runs-to_words-loop-r-preserved k =
+    (grind_qf, λ y. grind_qf (k.loop-r.invariant.1 y, k.add_interval.ensures.membership y))
+
+pub container-runs-to_words-returns-clause-membership {𝓁} :
+    container-runs-to_words-returns-clause-membership-goal {𝓁}
+unfolding in_runs
+container-runs-to_words-returns-clause-membership k y = grind_qf (k.loop-r.invariant.1 y)

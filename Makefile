@@ -4,7 +4,7 @@ THREADS ?= 3
 export THREADS
 RUN = rattle-run --threads $(THREADS) --proved --name rattle_roaringbitmap
 
-.PHONY: check library native release differential rejection
+.PHONY: check library native release differential rejection interop
 check: library native differential rejection
 
 library:
@@ -20,6 +20,10 @@ release:
 
 differential:
 	./scripts/differential.sh
+
+interop:
+	./scripts/build-driver.sh tests/interop/portable.rt build/interop/rattle
+	./tests/interop/run.sh "$(CURDIR)/build/interop/rattle"
 
 rejection:
 	./scripts/check-rejection.sh

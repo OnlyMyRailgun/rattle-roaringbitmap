@@ -2,11 +2,13 @@
 
 //! A sorted array costs two bytes per low value. A full bitmap costs 8192
 //! bytes, so switch after 4096 members in either direction.
+use self::runs::Run;
 use crate::word;
 mod dense;
+pub mod runs;
 mod sparse;
 
-const ARRAY_LIMIT: usize = 4096;
+pub const ARRAY_LIMIT: usize = 4096;
 
 #[derive(Clone, Copy)]
 pub enum Op {
@@ -38,9 +40,10 @@ impl Op {
 }
 
 #[derive(Clone)]
-enum Store {
+pub enum Store {
     Array(Vec<u16>),
     Bitmap(Vec<u64>),
+    Runs(Vec<Run>),
 }
 
 #[derive(Clone)]
@@ -77,10 +80,55 @@ impl Container {
         matches!(&self.store, Store::Bitmap(_))
     }
 
+    pub fn is_run(&self) -> bool {
+        matches!(&self.store, Store::Runs(_))
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    // Prefer the ordinary representation on a tie. A run payload has a
+    // two-byte length and a four-byte pair per inclusive interval.
+    fn runs_smaller(count: usize, nruns: usize) -> bool {
+        2 + 4 * nruns < 2 * count.min(ARRAY_LIMIT)
+    }
+
+    pub fn run_optimize(&mut self) -> bool {
+        let spans = match &self.store {
+            Store::Runs(_) => return false,
+            Store::Array(values) => runs::from_array(values),
+            Store::Bitmap(words) => match runs::from_words(words) {
+                Some(spans) => spans,
+                None => return false,
+            },
+        };
+        if !Self::runs_smaller(self.count, spans.len()) {
+            return false;
+        }
+        self.store = Store::Runs(spans);
+        true
+    }
+
+    pub fn remove_run_compression(&mut self) -> bool {
+        let Store::Runs(spans) = &self.store else {
+            return false;
+        };
+        self.store = if self.count <= ARRAY_LIMIT {
+            let mut values = Vec::with_capacity(self.count);
+            runs::visit(spans, |x| values.push(x));
+            Store::Array(values)
+        } else {
+            Store::Bitmap(runs::to_words(spans))
+        };
+        true
+    }
+
     pub fn contains(&self, low: u16) -> bool {
         match &self.store {
             Store::Array(values) => values.binary_search(&low).is_ok(),
             Store::Bitmap(words) => word::has(words, low),
+            Store::Runs(spans) => runs::contains(spans, low),
         }
     }
 
@@ -90,6 +138,11 @@ impl Container {
                 Ok(_) => return false,
                 Err(i) => values.insert(i, low),
             },
+            Store::Runs(spans) => {
+                if !runs::insert(spans, low) {
+                    return false;
+                }
+            }
             Store::Bitmap(words) => {
                 if word::has(words, low) {
                     return false;
@@ -109,6 +162,11 @@ impl Container {
                     return false;
                 };
                 values.remove(i);
+            }
+            Store::Runs(spans) => {
+                if !runs::remove(spans, low) {
+                    return false;
+                }
             }
             Store::Bitmap(words) => {
                 if !word::has(words, low) {
@@ -130,6 +188,9 @@ impl Container {
             Store::Bitmap(words) if self.count <= ARRAY_LIMIT => {
                 self.store = Store::Array(word::unpack(words, self.count));
             }
+            Store::Runs(spans) if !Self::runs_smaller(self.count, spans.len()) => {
+                self.remove_run_compression();
+            }
             _ => {}
         }
     }
@@ -143,17 +204,36 @@ impl Container {
                 }
             }
             Store::Bitmap(words) => visit_words(words, |low| out.push(word::join(key, low))),
+            Store::Runs(spans) => runs::visit(spans, |low| out.push(word::join(key, low))),
         }
     }
 
     pub fn combine(&self, other: &Self, op: Op) -> Self {
         let store = match (&self.store, &other.store) {
+            (Store::Runs(a), Store::Runs(b)) => Store::Runs(runs::combine(a, b, op)),
+            (Store::Array(a), Store::Runs(b)) => {
+                Store::Runs(runs::combine(&runs::from_array(a), b, op))
+            }
+            (Store::Runs(a), Store::Array(b)) => {
+                Store::Runs(runs::combine(a, &runs::from_array(b), op))
+            }
+            (Store::Bitmap(a), Store::Runs(b)) => {
+                Store::Bitmap(dense::combine(a, &runs::to_words(b), op))
+            }
+            (Store::Runs(a), Store::Bitmap(b)) => {
+                Store::Bitmap(dense::combine(&runs::to_words(a), b, op))
+            }
             (Store::Array(a), Store::Array(b)) => Store::Array(sparse::combine(a, b, op)),
             (Store::Bitmap(a), Store::Bitmap(b)) => Store::Bitmap(dense::combine(a, b, op)),
             (Store::Array(a), Store::Bitmap(b)) => mixed(a, b, op, true),
             (Store::Bitmap(a), Store::Array(b)) => mixed(b, a, op, false),
         };
+        Self::from_store(self.key, store)
+    }
+
+    pub fn from_store(key: u16, store: Store) -> Self {
         let count = match &store {
+            Store::Runs(spans) => runs::cardinality(spans),
             Store::Array(values) => values.len(),
             Store::Bitmap(words) => {
                 let mut n = 0;
@@ -163,11 +243,7 @@ impl Container {
                 n
             }
         };
-        let mut out = Self {
-            key: self.key,
-            count,
-            store,
-        };
+        let mut out = Self { key, count, store };
         out.normalize();
         out
     }

@@ -6,6 +6,7 @@
 mod word;
 mod container;
 mod bitmap;
+mod portable_tests;
 
 use bitmap::RoaringBitmap;
 
@@ -130,6 +131,7 @@ fn check_sparse_lanes() {
 }
 
 fn main() {
+    portable_tests::check();
     check_boundaries();
     check_switches();
     check_dense();
