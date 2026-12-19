@@ -1,0 +1,62 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub from Rattle.core.specs.Lemmas.Auto use with_powers as default_tactic
+from Rattle.rattle_roaring.crate.needs use
+    word-contains-returns-goal, word-union-returns-goal, word-intersection-returns-goal,
+    word-difference-returns-goal, word-insert-returns-goal, word-remove-returns-goal,
+    word-has-returns-goal, word-set-returns-clause-membership-goal, word-clear-returns-clause-membership-goal
+from native.Bits use
+    bit_and-two-pow, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit-two-pow, two-pow-pos
+from native.Nat use mod-eq_of_lt
+from Prim.Native.Nat use ◌%◌, ◌/◌
+from Rattle.rattle_roaring.specs use member
+from native.List use get_elem?-eq-get_or, get_or-set_same, get_or-set-ne
+
+pub word-contains-returns {𝓁} : word-contains-returns-goal {𝓁}
+word-contains-returns known =
+    rw (known.mask.ensures.value, bit_and-two-pow) (grind (two-pow-pos (known.args.low % 64)))
+
+pub word-union-returns {𝓁} : word-union-returns-goal {𝓁}
+word-union-returns known i = test_bit-bit_or known.args.a known.args.b i
+
+pub word-intersection-returns {𝓁} : word-intersection-returns-goal {𝓁}
+word-intersection-returns known i = test_bit-bit_and known.args.a known.args.b i
+
+pub word-difference-returns {𝓁} : word-difference-returns-goal {𝓁}
+word-difference-returns known i below =
+    rw test_bit-bit_and (grind_qf (test_bit-bit_not 64 known.args.b i, mod-eq_of_lt known.ranges.b))
+
+pub word-insert-returns {𝓁} : word-insert-returns-goal {𝓁}
+word-insert-returns known i =
+    rw (known.union.ensures.value i, known.mask.ensures.value, test_bit-two-pow)
+
+pub word-remove-returns {𝓁} : word-remove-returns-goal {𝓁}
+word-remove-returns known i below =
+    rw (known.difference.ensures.value i below, known.mask.ensures.value, test_bit-two-pow)
+
+pub word-has-returns {𝓁} : word-has-returns-goal {𝓁}
+unfolding member
+word-has-returns k =
+    grind_qf (get_elem?-eq-get_or k.args.words.now 0 k.check_bound.ensures.value)
+
+pub word-set-returns-clause-membership {𝓁} : word-set-returns-clause-membership-goal {𝓁}
+unfolding member
+word-set-returns-clause-membership k x =
+    let old = k.args.words.old in
+    let i = k.index-i.result in
+    let bits = k.insert-words.result in
+    grind_qf (get_elem?-eq-get_or old 0 k.check_bound.ensures.value,
+        get_or-set_same old i bits 0 k.check_bound.ensures.value,
+        get_or-set-ne old i (x / 64) bits 0,
+        k.insert-words.ensures.value (x % 64))
+
+pub word-clear-returns-clause-membership {𝓁} : word-clear-returns-clause-membership-goal {𝓁}
+unfolding member
+word-clear-returns-clause-membership k x =
+    let old = k.args.words.old in
+    let i = k.index-i.result in
+    let bits = k.remove-words.result in
+    grind_qf (get_elem?-eq-get_or old 0 k.check_bound.ensures.value,
+        get_or-set_same old i bits 0 k.check_bound.ensures.value,
+        get_or-set-ne old i (x / 64) bits 0,
+        k.remove-words.ensures.value (x % 64) omega)

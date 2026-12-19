@@ -1,0 +1,121 @@
+//! Coordinates in a two-level bitmap. Keep the arithmetic contracts next
+//! to the code so narrowing and shifts are checked at the call boundary.
+
+#[total]
+#[inline]
+pub fn high(value: u32) -> u16
+    ensures { result ≡ value / 65536 }
+{
+    (value >> 16) as u16
+}
+
+#[total]
+#[inline]
+pub fn low(value: u32) -> u16
+    ensures { result ≡ value % 65536 }
+{
+    (value % 65536) as u16
+}
+
+#[total]
+#[inline]
+pub fn join(key: u16, low: u16) -> u32
+    ensures { result ≡ key * 65536 + low }
+{
+    (key as u32) * 65536 + low as u32
+}
+
+#[total]
+#[inline]
+pub fn index(low: u16) -> usize
+    ensures { result ≡ low / 64 }
+    ensures { result < 1024 }
+{
+    (low / 64) as usize
+}
+
+#[total]
+#[inline]
+pub fn mask(low: u16) -> u64
+    ensures { result ≡ 2 ^ (low % 64) }
+{
+    1u64 << (low % 64)
+}
+
+ghost { from native.Bits use test_bit };
+
+#[total]
+#[inline]
+pub fn contains(bits: u64, low: u16) -> bool
+    ensures { result ≡ test_bit bits (low % 64) }
+{
+    bits & mask(low) != 0
+}
+
+#[total]
+#[inline]
+pub fn union(a: u64, b: u64) -> u64
+    ensures { (i : ℕ) → test_bit result i ≡ (test_bit a i || test_bit b i) }
+{
+    a | b
+}
+
+#[total]
+#[inline]
+pub fn intersection(a: u64, b: u64) -> u64
+    ensures { (i : ℕ) → test_bit result i ≡ (test_bit a i && test_bit b i) }
+{
+    a & b
+}
+
+#[total]
+#[inline]
+pub fn difference(a: u64, b: u64) -> u64
+    ensures { (i : ℕ) → i < 64 → test_bit result i ≡ (test_bit a i && not (test_bit b i)) }
+{
+    a & !b
+}
+
+#[total]
+#[inline]
+pub fn insert(bits: u64, low: u16) -> u64
+    ensures { (i : ℕ) → test_bit result i ≡ (test_bit bits i || eqb i (low % 64)) }
+{
+    union(bits, mask(low))
+}
+
+#[total]
+#[inline]
+pub fn remove(bits: u64, low: u16) -> u64
+    ensures { (i : ℕ) → i < 64 → test_bit result i ≡ (test_bit bits i && not (eqb i (low % 64))) }
+{
+    difference(bits, mask(low))
+}
+
+ghost { from native.List use get_or };
+ghost { from Rattle.rattle_roaring.specs use member };
+
+pub fn has(words: &[u64], low: u16) -> bool
+    panics_only_if { length words.now < 1024 }
+    ensures { result ≡ member (λ i. get_or words.now i 0) low }
+{
+    contains(words[index(low)], low)
+}
+
+pub fn set(words: &mut [u64], low: u16)
+    panics_only_if { length words.old < 1024 }
+    ensures { length words.new ≡ length words.old }
+    ensures membership { (x : ℕ) → member (λ i. get_or words.new i 0) x ≡ (eqb x low || member (λ i. get_or words.old i 0) x) }
+{
+    let i = index(low);
+    words[i] = insert(words[i], low);
+}
+
+pub fn clear(words: &mut [u64], low: u16)
+    panics_only_if { length words.old < 1024 }
+    ensures { length words.new ≡ length words.old }
+    ensures membership { (x : ℕ) → member (λ i. get_or words.new i 0) x ≡ (not (eqb x low) && member (λ i. get_or words.old i 0) x) }
+{
+    let i = index(low);
+    words[i] = remove(words[i], low);
+}

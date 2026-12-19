@@ -1,0 +1,230 @@
+//! A sorted array costs two bytes per low value. A full bitmap costs 8192
+//! bytes, so switch after 4096 members in either direction.
+use crate::word;
+
+const WORDS: usize = 1024;
+const ARRAY_LIMIT: usize = 4096;
+
+#[derive(Clone, Copy)]
+pub enum Op {
+    Union,
+    Intersection,
+    Difference,
+}
+
+impl Op {
+    pub fn keep_left(self) -> bool {
+        !matches!(self, Self::Intersection)
+    }
+
+    pub fn keep_right(self) -> bool {
+        matches!(self, Self::Union)
+    }
+
+    fn keep_both(self) -> bool {
+        !matches!(self, Self::Difference)
+    }
+
+    fn words(self, a: u64, b: u64) -> u64 {
+        match self {
+            Self::Union => word::union(a, b),
+            Self::Intersection => word::intersection(a, b),
+            Self::Difference => word::difference(a, b),
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Store {
+    Array(Vec<u16>),
+    Bitmap(Vec<u64>),
+}
+
+#[derive(Clone)]
+pub struct Container {
+    pub key: u16,
+    count: usize,
+    store: Store,
+}
+
+fn visit_words(words: &[u64], mut emit: impl FnMut(u16)) {
+    for i in 0..words.len() {
+        let mut bits = words[i];
+        while bits != 0 {
+            emit((i * 64 + bits.trailing_zeros() as usize) as u16);
+            bits &= bits - 1;
+        }
+    }
+}
+
+impl Container {
+    pub fn singleton(key: u16, low: u16) -> Self {
+        Self {
+            key,
+            count: 1,
+            store: Store::Array(vec![low]),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    pub fn is_dense(&self) -> bool {
+        matches!(&self.store, Store::Bitmap(_))
+    }
+
+    pub fn contains(&self, low: u16) -> bool {
+        match &self.store {
+            Store::Array(values) => values.binary_search(&low).is_ok(),
+            Store::Bitmap(words) => word::has(words, low),
+        }
+    }
+
+    pub fn insert(&mut self, low: u16) -> bool {
+        match &mut self.store {
+            Store::Array(values) => match values.binary_search(&low) {
+                Ok(_) => return false,
+                Err(i) => values.insert(i, low),
+            },
+            Store::Bitmap(words) => {
+                if word::has(words, low) {
+                    return false;
+                }
+                word::set(words, low);
+            }
+        }
+        self.count += 1;
+        self.normalize();
+        true
+    }
+
+    pub fn remove(&mut self, low: u16) -> bool {
+        match &mut self.store {
+            Store::Array(values) => {
+                let Ok(i) = values.binary_search(&low) else {
+                    return false;
+                };
+                values.remove(i);
+            }
+            Store::Bitmap(words) => {
+                if !word::has(words, low) {
+                    return false;
+                }
+                word::clear(words, low);
+            }
+        }
+        self.count -= 1;
+        self.normalize();
+        true
+    }
+
+    fn normalize(&mut self) {
+        match &self.store {
+            Store::Array(values) if self.count > ARRAY_LIMIT => {
+                let mut words = vec![0u64; WORDS];
+                for &x in values {
+                    word::set(&mut words, x);
+                }
+                self.store = Store::Bitmap(words);
+            }
+            Store::Bitmap(words) if self.count <= ARRAY_LIMIT => {
+                let mut values = Vec::with_capacity(self.count);
+                visit_words(words, |x| values.push(x));
+                self.store = Store::Array(values);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn append_to(&self, out: &mut Vec<u32>) {
+        let key = self.key;
+        match &self.store {
+            Store::Array(values) => {
+                for &low in values {
+                    out.push(word::join(key, low));
+                }
+            }
+            Store::Bitmap(words) => visit_words(words, |low| out.push(word::join(key, low))),
+        }
+    }
+
+    pub fn combine(&self, other: &Self, op: Op) -> Self {
+        let store = match (&self.store, &other.store) {
+            (Store::Array(a), Store::Array(b)) => Store::Array(merge_arrays(a, b, op)),
+            (Store::Bitmap(a), Store::Bitmap(b)) => {
+                let mut words = Vec::with_capacity(WORDS);
+                for i in 0..WORDS {
+                    words.push(op.words(a[i], b[i]));
+                }
+                Store::Bitmap(words)
+            }
+            (Store::Array(a), Store::Bitmap(b)) => mixed(a, b, op, true),
+            (Store::Bitmap(a), Store::Array(b)) => mixed(b, a, op, false),
+        };
+        let count = match &store {
+            Store::Array(values) => values.len(),
+            Store::Bitmap(words) => {
+                let mut n = 0;
+                for &bits in words {
+                    n += bits.count_ones() as usize;
+                }
+                n
+            }
+        };
+        let mut out = Self {
+            key: self.key,
+            count,
+            store,
+        };
+        out.normalize();
+        out
+    }
+}
+
+fn merge_arrays(a: &[u16], b: &[u16], op: Op) -> Vec<u16> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut j = 0;
+    while i < a.len() || j < b.len() {
+        if j == b.len() || (i < a.len() && a[i] < b[j]) {
+            if op.keep_left() {
+                out.push(a[i]);
+            }
+            i += 1;
+        } else if i == a.len() || b[j] < a[i] {
+            if op.keep_right() {
+                out.push(b[j]);
+            }
+            j += 1;
+        } else {
+            if op.keep_both() {
+                out.push(a[i]);
+            }
+            i += 1;
+            j += 1;
+        }
+    }
+    out
+}
+
+// When the result is a subset of the array, probe only its members.
+// Union and bitmap-minus-array instead update a copy of the dense side.
+fn mixed(array: &[u16], words: &Vec<u64>, op: Op, array_left: bool) -> Store {
+    if matches!(op, Op::Intersection) || (matches!(op, Op::Difference) && array_left) {
+        let mut values = Vec::new();
+        for &x in array {
+            if word::has(words, x) == op.keep_both() {
+                values.push(x);
+            }
+        }
+        Store::Array(values)
+    } else {
+        let mut out = words.clone();
+        for &x in array {
+            let i = word::index(x);
+            out[i] = op.words(out[i], word::mask(x));
+        }
+        Store::Bitmap(out)
+    }
+}

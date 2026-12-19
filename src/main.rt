@@ -1,0 +1,93 @@
+//! Native tests. A failed assertion aborts the executable.
+#![dialect(Rust)]
+
+mod word;
+mod container;
+mod bitmap;
+
+use bitmap::RoaringBitmap;
+
+fn check_boundaries() {
+    let mut set = RoaringBitmap::new();
+    assert!(set.is_empty());
+    for &x in &[u32::MAX, 0, 65536, 65535, 64, 63] {
+        assert!(set.insert(x));
+        assert!(!set.insert(x));
+        assert!(set.contains(x));
+    }
+    assert_eq!(set.to_vec(), vec![0u32, 63, 64, 65535, 65536, u32::MAX]);
+    assert_eq!(set.container_counts(), (3, 0));
+    assert!(set.remove(65536));
+    assert!(!set.remove(65536));
+    assert_eq!(set.container_counts(), (2, 0));
+    assert_eq!(set.len(), 5);
+    assert!(set.difference(&set).is_empty());
+    assert!(set.intersection(&RoaringBitmap::new()).is_empty());
+}
+
+fn check_switches() {
+    let mut a = RoaringBitmap::new();
+    for i in 0u32..4096 {
+        assert!(a.insert(i));
+    }
+    assert_eq!(a.container_counts(), (1, 0));
+    for x in 4096u32..4100 {
+        assert!(a.insert(x));
+        assert!(!a.insert(x));
+        assert_eq!(a.container_counts(), (0, 1));
+        assert!(!a.remove(65535));
+        assert!(a.remove(x));
+        assert_eq!(a.container_counts(), (1, 0));
+        assert_eq!(a.len(), 4096);
+    }
+    let mut b = RoaringBitmap::new();
+    assert!(b.insert(4096));
+    assert!(b.insert(64));
+    assert!(b.insert(u32::MAX));
+    let both = a.union(&b);
+    assert_eq!(both.container_counts(), (1, 1));
+    assert_eq!(both.len(), 4098);
+    assert_eq!(a.intersection(&both).to_vec(), a.to_vec());
+    assert_eq!(both.intersection(&b).to_vec(), b.to_vec());
+    assert_eq!(both.difference(&a).to_vec(), vec![4096u32, u32::MAX]);
+    assert!(a.difference(&both).is_empty());
+    let reduced = both.difference(&b);
+    assert_eq!(reduced.container_counts(), (1, 0));
+    assert_eq!(reduced.len(), 4095);
+    assert!(!reduced.contains(64));
+    assert_eq!(reduced.to_vec()[64], 65);
+}
+
+fn check_dense() {
+    // Independent arithmetic predicates check all 65536 slots of the last block.
+    let mut even = RoaringBitmap::new();
+    let mut thirds = RoaringBitmap::new();
+    let base = 0xffff_0000u32;
+    for low in 0u32..65536 {
+        if low % 2 == 0 {
+            even.insert(base + low);
+        }
+        if low % 3 == 0 {
+            thirds.insert(base + low);
+        }
+    }
+    let either = even.union(&thirds);
+    let both = even.intersection(&thirds);
+    let only = even.difference(&thirds);
+    for low in 0u32..65536 {
+        let x = base + low;
+        assert_eq!(either.contains(x), low % 2 == 0 || low % 3 == 0);
+        assert_eq!(both.contains(x), low % 6 == 0);
+        assert_eq!(only.contains(x), low % 2 == 0 && low % 3 != 0);
+    }
+    assert_eq!(both.len() + only.len(), even.len());
+    assert_eq!(either.len() + both.len(), even.len() + thirds.len());
+    assert!(either.difference(&either).is_empty());
+    assert_eq!(either.to_vec().last(), Some(&u32::MAX));
+}
+
+fn main() {
+    check_boundaries();
+    check_switches();
+    check_dense();
+}

@@ -1,0 +1,105 @@
+-- Functional model of a Roaring key and its container. These theorems
+-- describe pure operations. They do not assume the Rattle code realizes them.
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bits use
+    bit_not, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit-cond,
+    test_bit-two-pow, zero-test_bit
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- The high half selects a container, the low half selects a bit.
+pub split_u32 : (x : ℕ) → x < 4294967296 →
+    (x / 65536 < 65536) × (x % 65536 / 64 < 1024) × (x % 64 < 64)
+    × (x / 65536 * 65536 + x % 65536 / 64 * 64 + x % 64 ≡ x)
+split_u32 x h = omega
+
+-- A container is observed through its word lookup. Only indices 0..1023
+-- are needed for 16-bit queries. This abstracts away allocation and layout.
+abbrev pub Words : Type 0
+Words = ℕ → ℕ
+
+unfoldable pub member : Words → ℕ → Bool
+member w x = test_bit (w (x / 64)) (x % 64)
+
+pub insert : Words → ℕ → Words
+insert w x i = cond (eqb i (x / 64)) (bit_or (w i) (2 ^ (x % 64))) (w i)
+
+pub remove : Words → ℕ → Words
+remove w x i = cond (eqb i (x / 64)) (bit_and (w i) (bit_not 64 (2 ^ (x % 64)))) (w i)
+
+pub member_insert : (w : Words) (x y : ℕ) →
+    member (insert w x) y ≡ (eqb y x || member w y)
+unfolding member insert
+member_insert w x y = simp (test_bit-cond, test_bit-bit_or, test_bit-two-pow) grind_qf
+
+pub member_remove : (w : Words) (x y : ℕ) →
+    member (remove w x) y ≡ (not (eqb y x) && member w y)
+unfolding member remove
+member_remove w x y =
+    simp (test_bit-cond, test_bit-bit_and, test_bit-bit_not, test_bit-two-pow) grind_qf
+
+pub union : Words → Words → Words
+union a b i = bit_or (a i) (b i)
+
+pub intersection : Words → Words → Words
+intersection a b i = bit_and (a i) (b i)
+
+pub difference : Words → Words → Words
+difference a b i = bit_and (a i) (bit_not 64 (b i))
+
+pub member_union : (a b : Words) (x : ℕ) → member (union a b) x ≡ (member a x || member b x)
+unfolding member union
+member_union a b x = test_bit-bit_or (a (x / 64)) (b (x / 64)) (x % 64)
+
+pub member_intersection : (a b : Words) (x : ℕ) →
+    member (intersection a b) x ≡ (member a x && member b x)
+unfolding member intersection
+member_intersection a b x = test_bit-bit_and (a (x / 64)) (b (x / 64)) (x % 64)
+
+pub member_difference : (a b : Words) (x : ℕ) →
+    member (difference a b) x ≡ (member a x && not (member b x))
+unfolding member difference
+member_difference a b x = simp (test_bit-bit_and, test_bit-bit_not) grind_qf
+
+-- The array model uses linear membership, independently of the dense model.
+pub in_array : List ℕ → ℕ → Bool
+in_array [] y = false
+in_array (x ∷ xs) y = eqb y x || in_array xs y
+
+pub pack : List ℕ → Words
+pack [] = λ i. 0
+pack (x ∷ xs) = insert (pack xs) x
+
+pub pack_preserves : (xs : List ℕ) (y : ℕ) → member (pack xs) y ≡ in_array xs y
+unfolding pack in_array member
+pack_preserves [] y = zero-test_bit (y % 64)
+pack_preserves (x ∷ xs) y = rw (member_insert (pack xs) x y, pack_preserves xs y)
+
+-- Enumerate the set bits in [start, start + count) in ascending order.
+include_if : Bool → ℕ → List ℕ → List ℕ
+include_if true x xs = x ∷ xs
+include_if false x xs = xs
+
+in_array_include : (b : Bool) (x : ℕ) (xs : List ℕ) (y : ℕ) →
+    in_array (include_if b x xs) y ≡ ((b && eqb y x) || in_array xs y)
+unfolding include_if in_array
+in_array_include true x xs y = refl
+in_array_include false x xs y = refl
+
+pub unpack : Words → ℕ → ℕ → List ℕ
+unpack w start zero = []
+unpack w start (suc count) = include_if (member w start) start (unpack w (suc start) count)
+
+pub unpack_range : (w : Words) (start count y : ℕ) →
+    in_array (unpack w start count) y
+    ≡ (leb start y && ltb y (start + count) && member w y)
+unfolding unpack in_array
+unpack_range w start zero y = grind_qf
+unpack_range w start (suc count) y =
+    rw (in_array_include, unpack_range w (suc start) count y) grind_qf
+
+pub unpack_preserves : (w : Words) (y : ℕ) → y < 65536 →
+    in_array (unpack w 0 65536) y ≡ member w y
+unpack_preserves w y h = rw (unpack_range w 0 65536 y) grind_qf

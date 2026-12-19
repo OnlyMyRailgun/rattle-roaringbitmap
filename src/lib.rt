@@ -1,0 +1,8 @@
+//! A set of unsigned 32-bit integers with adaptive 16-bit containers.
+#![dialect(Rust)]
+
+mod word;
+mod container;
+mod bitmap;
+
+pub use bitmap::RoaringBitmap;
