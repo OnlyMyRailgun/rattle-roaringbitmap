@@ -1,0 +1,25 @@
+<div id="progress"></div>
+<div class="story wrap">
+  <header class="story-head">
+    <a class="text-link" href="$home">$back [[Back to overview||返回首页]]</a>
+    <div class="kicker">[[Engineering notes||技术文章]]</div>
+    <h1>$essay_title</h1>
+    <div class="byline">
+      <img src="assets/mark.svg" alt="" width="25" height="25">
+      rattle-roaringbitmap <span>·</span> <time datetime="2026-12-19">[[19 Dec 2026||2026 年 12 月 19 日]]</time> <span>·</span> [[5 min read||阅读约 5 分钟]]
+    </div>
+  </header>
+  <aside>
+    <nav aria-label="[[In this article||文章目录]]">
+      <div class="micro">[[In this article||文章目录]]</div>
+      $toc
+    </nav>
+  </aside>
+  <article>
+    $body
+    <div class="actions">
+      <a class="primary" href="${home}#benchmarks">[[Explore the results||探索实测数据]] $next</a>
+      <a class="text-link" href="$code/bench/SIMD.md">[[Reproduce the comparison||复现实验]] $external</a>
+    </div>
+  </article>
+</div>

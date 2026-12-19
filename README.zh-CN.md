@@ -5,6 +5,8 @@
 <p align="center">
   <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/actions/workflows/ci.yml"><img src="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   · <a href="README.md">English</a>
+  · <a href="https://onlymyrailgun.github.io/rattle-roaringbitmap/zh.html">项目官网</a>
+  · <a href="https://onlymyrailgun.github.io/rattle-roaringbitmap/article.zh.html">技术文章</a>
   · <a href="#性能实测">性能实测</a>
   · <a href="#用法">用法</a>
   · <a href="#证明范围">证明范围</a>

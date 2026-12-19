@@ -1,0 +1,61 @@
+<p>On a synthetic workload of two 65,536-element sets, Rattle took 49.620 µs to compute the difference. Rust’s <code>roaring-rs</code> took 54.967 µs. Switch to two sets from the Census Income corpus and Rust wins every round. What changed?</p>
+
+<p>The answer starts with how the integers cluster. A Roaring bitmap can run two quite different algorithms behind the same call to <code>difference</code>. In <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/tree/v0.2.0">rattle-roaringbitmap v0.2.0</a>, even the scope of the correctness proof depends on which algorithm runs.</p>
+
+<h2 id="containers">The 4,097th integer</h2>
+
+<p>Take <code>0x002A0005</code>. The high 16 bits select container 42. The low 16 bits identify member 5 inside it. Every integer from <code>0x002A0000</code> through <code>0x002AFFFF</code> shares that container.</p>
+
+<p>For a handful of members, a sorted array of 16-bit integers is compact. For thousands, a bitmap becomes attractive. It needs one bit for each possible low value, or 8,192 bytes. At 4,096 entries the array takes exactly as much space for its payload. Inserting a new member at that point makes the library rewrite the entire container.</p>
+
+<figure>
+  <img src="assets/containers.svg" width="960" height="378" alt="Container 42 switches from a sorted array to a bitmap when 3 is inserted. Removing 3 switches it back.">
+  <figcaption>Follow member 5 through both conversions. Its address changes twice. The answer to a membership query must stay the same.</figcaption>
+</figure>
+
+<h2 id="invariant">A proof that survives a change of representation</h2>
+
+<p>The <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/src/word.rt">packing loop</a> fits in four lines of Rattle, a Rust-like systems language. Its compiler turns function contracts into obligations checked by AnTT, a proof assistant.</p>
+
+<pre><code>let mut words = vec![0u64; 1024];
+for &amp;x in values {
+    set(&amp;mut words, x);
+}</code></pre>
+
+<p>Imagine stopping after any iteration and asking about 5. It might already have a set bit. It might still be in the unread part of the array. Either way, the logical OR of those answers must equal the answer for the original input. The <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/proofs/Invariants.antt">loop invariant</a> says this for <em>every</em> possible query.</p>
+
+<p>Initially every bit is zero and the whole array is unread. Each step removes one value from the unread suffix and sets its bit. If the value occurs twice, logical OR still gives the same answer. When the suffix is empty, the bits alone describe exactly the input set. This argument even covers unsorted arrays with duplicates.</p>
+
+<p>Going back requires a stronger guarantee. An array like <code>[5, 3, 5]</code> has the same members as <code>[3, 5]</code> and would break the assumptions behind binary search. The reverse loop repeatedly emits the lowest set bit, then clears it with <code>bits &amp;= bits - 1</code>. AnTT also checks that the output is strictly increasing.</p>
+
+<h2 id="lanes">Eight comparisons at a time</h2>
+
+<p>The sparse benchmark keeps every container in array form. Each side has 128 containers of 512 members, with half the values shared in each pair. The earlier release compared one pair at a time and branched to decide which array to advance. Version 0.2.0 uses SIMD, issuing one instruction across eight values in a 128-bit vector. Consider two blocks.</p>
+
+<pre><code>A     3   5   9  15  20  22  30  42
+B     1   2   5   8  15  23  26  42
+hit   0   1   0   1   0   0   0   1</code></pre>
+
+<p>Notice that 5 sits in different positions. The <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/src/container/sparse.rt">AVX2 implementation</a> broadcasts each value from B across all eight lanes and compares it with A. Combining the eight comparison masks gives <code>0x8A</code>, with bits 1, 3 and 7 set. Intersection keeps those lanes. Difference flips the eight bits and keeps the other five. A 4 KiB table supplies the byte shuffle for each of the 256 possible masks, packing the selected values together in order.</p>
+
+<p>The <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/proofs/Sparse.antt">proof of <code>matches8</code></a> checks the meaning of every mask bit. A separate test exercises all 256 masks through the shuffle. Sparse union takes another route, merging sorted blocks with a bitonic network and carrying the larger half forward.</p>
+
+<p>The Census inputs share three dense container pairs and one sparse pair. For dense difference, a single <code>a &amp; !b</code> on four 64-bit words handles 256 positions. The <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/proofs/Dense.antt">dense proof</a> extends the per-lane result through all 256 iterations, covering every one of the 65,536 output bits. A separate pass counts them.</p>
+
+<h2 id="measurements">What the 12.28× figure measures</h2>
+
+<p>Sparse difference fell from 609.556 µs in Rattle v0.1.0 to 49.620 µs in v0.2.0. <strong>That 12.28× speedup compares two Rattle releases.</strong> Both used optimized builds with proof checking enabled. Against <code>roaring-rs</code> 0.12.0, the new version took 9.7% less time on that operation. The experiment gives no estimate of how much speed to attribute to verification itself.</p>
+
+<p>The <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/bench/SIMD.md#reproduce">four drivers</a> ran on one logical CPU of a Xeon Platinum 8592+, rotating order after a warm-up. Each measured round timed 256 repetitions per set operation, including building and releasing the result. The published figures are medians over 12 rounds.</p>
+
+<p>The <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/bench/simd-samples.csv">individual rounds</a> show how narrow some leads were. Rattle beat Rust in 11 rounds for sparse difference, nine for intersection and eight for union. On Census, Rust won all 12 rounds for each of those operations. CRoaring 5.7.0, written in C, had the fastest median for all three operations on both datasets. It took just 23.434 µs for sparse difference.</p>
+
+<!-- comparison -->
+
+<h2 id="limits">Two wrong bits can cancel out</h2>
+
+<p>Change the example mask from <code>0x8A</code> to <code>0x89</code>. The intersection now contains 3 instead of 5. Its size is still three. A benchmark that checks the summed sizes of results, as this one does, could miss that error.</p>
+
+<p>That is why the <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/tests/differential.rt">differential tests</a> compare exact members with Rust’s <code>BTreeSet</code>. The sparse shuffle, union, container directory and cached counts still rely on testing. The public API has no end-to-end correctness proof.</p>
+
+<p>For a workload dominated by point lookups, Rust won on both datasets. For repeated differences of similarly sized sparse sets, the Rattle result makes a case for trying it on your own data. Start by counting how many values share each high 16-bit key. That distribution tells you which code you will actually measure.</p>

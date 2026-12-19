@@ -5,6 +5,8 @@
 <p align="center">
   <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/actions/workflows/ci.yml"><img src="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   · <a href="README.zh-CN.md">中文</a>
+  · <a href="https://onlymyrailgun.github.io/rattle-roaringbitmap/">Website</a>
+  · <a href="https://onlymyrailgun.github.io/rattle-roaringbitmap/article.html">Article</a>
   · <a href="#benchmarks">Benchmarks</a>
   · <a href="#using-the-library">Usage</a>
   · <a href="#what-antt-checks">Proofs</a>

@@ -1,0 +1,61 @@
+<p>两个集合，各有 65,536 个整数。用合成的稀疏数据求一次差集，Rattle 用了 49.620 微秒，Rust 的 <code>roaring-rs</code> 用了 54.967 微秒。换成 Census Income 数据集里的两个集合，Rust 却每一轮都更快。变化出在哪里？</p>
+
+<p>先看整数分布。同样调用一次 <code>difference</code>，Roaring 位图内部可能走两套截然不同的算法。在 <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/tree/v0.2.0">rattle-roaringbitmap v0.2.0</a> 里，连正确性证明覆盖到哪一步，也取决于走的是哪条路径。</p>
+
+<h2 id="containers">第 4,097 个整数</h2>
+
+<p>拿 <code>0x002A0005</code> 来说，高 16 位选中编号为 42 的容器，低 16 位表示容器里的成员 5。从 <code>0x002A0000</code> 到 <code>0x002AFFFF</code>，这一段的整数都归这个容器管。</p>
+
+<p>只有几个成员时，用一个有序数组存放 16 位整数很省空间。成员多到几千个时，就值得考虑位图了。每个可能的低位值占一个比特，总共需要 8,192 字节。数组装到 4,096 个成员，两种存法的数据部分恰好一样大。此时再插入一个新成员，库就会把整个容器改写成位图。</p>
+
+<figure>
+  <img src="assets/containers.svg" width="960" height="378" alt="在第 42 号容器中插入 3，有序数组变为位图。删除 3，位图转回数组。">
+  <figcaption>两次转换中，成员 5 的存放位置都变了。查询它是否还在集合里，两次都得给出相同答案。</figcaption>
+</figure>
+
+<h2 id="invariant">换一种存法，怎么证明成员都还在？</h2>
+
+<p>Rattle 是一门语法接近 Rust 的系统编程语言。下面这段<a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/src/word.rt">把数组转成位图的代码</a>只有四行。编译器会根据函数契约列出需要证明的命题，交给证明助手 AnTT 检查。</p>
+
+<pre><code>let mut words = vec![0u64; 1024];
+for &amp;x in values {
+    set(&amp;mut words, x);
+}</code></pre>
+
+<p>想象一下，在循环的任意一步停下来，问问 5 在哪里。位图里对应的比特可能已经置位了，数组还没读完的那一段也可能有个 5。把这两个查询结果做逻辑或，就应该得到在原数组中查找 5 的结果。把 5 换成<em>任意一个值</em>，这句话都成立。这就是这里的<a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/proofs/Invariants.antt">循环不变量</a>。</p>
+
+<p>起初位图全是零，整个数组都还没读。每往前一步，就从未读部分取走一个值，把对应的比特置为 1。即使同一个值出现两次，逻辑或的结果仍然不变。循环结束时，未读部分为空，只看位图就能准确回答原集合里的所有成员查询。即便输入数组无序、含有重复值，这个证明也成立。</p>
+
+<p>反向转换还得多证明一件事。<code>[5, 3, 5]</code> 和 <code>[3, 5]</code> 表示同一个集合，但用前者做二分查找就可能出错。反向循环每次找出最靠右的 1，记下它代表的值，再用 <code>bits &amp;= bits - 1</code> 清掉这一位。AnTT 还会检查输出数组是否严格递增。</p>
+
+<h2 id="lanes">一条指令做八次比较</h2>
+
+<p>稀疏基准里，所有容器都用数组。两个集合各有 128 个容器，每个容器有 512 个成员，左右对应的两个容器各有一半成员重合。旧版一次比较一对值，再通过分支决定接下来移动哪个数组的指针。v0.2.0 用 SIMD 把八个值装进一个 128 位向量，一条指令就能同时处理它们。看这两组数据。</p>
+
+<pre><code>A     3   5   9  15  20  22  30  42
+B     1   2   5   8  15  23  26  42
+hit   0   1   0   1   0   0   0   1</code></pre>
+
+<p>注意 5 在两组里的位置并不相同。<a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/src/container/sparse.rt">AVX2 实现</a>把 B 中的每个值依次复制到八个通道，再同时与 A 的八个值比较。把八次比较的掩码按位或起来，结果是 <code>0x8A</code>，从零开始编号的第 1、3、7 位为 1。交集保留这三个位置，差集将八位取反，留下另外五个。所有 256 种掩码各自对应一套字节重排顺序，放在一张 4 KiB 的表里，查表就能把选中的值按原顺序排到一起。</p>
+
+<p><a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/proofs/Sparse.antt"><code>matches8</code> 的证明</a>检查掩码中每一位的含义。另有一组测试，让所有 256 种掩码都实际走一遍重排逻辑。稀疏并集走另一条路径，用双调归并网络合并有序数据块，把较大的一半留到下一轮。</p>
+
+<p>Census 的两个集合有三对稠密容器和一对稀疏容器。稠密容器求差时，对四个 64 位字一起做 <code>a &amp; !b</code>，就能处理 256 个位置。<a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/proofs/Dense.antt">稠密路径的证明</a>从各通道的结果出发，覆盖整整 256 次循环，逐位保证输出的 65,536 个比特都符合集合运算的定义。程序随后单独遍历结果，统计置位数。</p>
+
+<h2 id="measurements">12.28 倍是怎么算出来的？</h2>
+
+<p>稀疏差集从 v0.1.0 的 609.556 微秒降到了 v0.2.0 的 49.620 微秒。<strong>12.28 倍的提速，比较的是 Rattle 的两个版本。</strong>两者都在构建时启用了优化和证明检查。和 <code>roaring-rs</code> 0.12.0 相比，新版在这项运算上少用了 9.7% 的时间。这组实验无法单独量出形式化验证对性能的影响。</p>
+
+<p><a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/bench/SIMD.md#reproduce">四个基准程序</a>都绑定到 Xeon Platinum 8592+ 的同一个逻辑核上，预热后逐轮轮换运行顺序。每种集合运算连续执行 256 次，总耗时除以 256 得到这一轮的单次耗时，其中包含构造和释放结果的成本。报告取 12 轮的中位数。</p>
+
+<p><a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/bench/simd-samples.csv">逐轮数据</a>更能说明部分优势有多微弱。在稀疏数据上，Rattle 求差集有 11 轮快于 Rust，交集有 9 轮，并集有 8 轮。换成 Census，这三项各跑 12 轮，Rust 轮轮领先 Rattle。用 C 编写的 CRoaring 5.7.0 在两个数据集的三项集合运算上中位耗时都最低，稀疏差集仅用 23.434 微秒。</p>
+
+<!-- comparison -->
+
+<h2 id="limits">错了两位，总数照样对</h2>
+
+<p>把前面例子里的掩码从 <code>0x8A</code> 改成 <code>0x89</code>。这下交集里的 5 变成了 3，成员总数仍然是三个。这套基准程序用多次运算的结果大小之和做校验，这样的错误就可能漏过去。</p>
+
+<p>这也是为什么<a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/blob/v0.2.0/tests/differential.rt">差分测试</a>要和 Rust 的 <code>BTreeSet</code> 逐个核对成员。稀疏路径的重排与并集、容器索引和缓存的成员数，目前仍靠测试检验。整个公开 API 的端到端正确性证明还有待完成。</p>
+
+<p>如果主要工作是单点查询，Rust 在这两个数据集上都更快。如果经常对规模相近的稀疏集合求差，Rattle 的表现值得拿自己的数据试一试。可以先统计一下，共用同一个高 16 位键的整数各有多少个。这份分布能告诉你，接下来测到的究竟是哪段代码。</p>

@@ -1,0 +1,62 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<html lang="$locale">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>$title</title>
+  <meta name="description" content="$description">
+  <meta name="theme-color" content="#f8f9f5">
+  <link rel="canonical" href="$canonical">
+  <link rel="alternate" hreflang="en" href="$en_url">
+  <link rel="alternate" hreflang="zh-CN" href="$zh_url">
+  <meta property="og:title" content="$title">
+  <meta property="og:description" content="$description">
+  <meta property="og:type" content="$kind">
+  <meta property="og:url" content="$canonical">
+  <meta property="og:image" content="${base}assets/preview.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
+  <link rel="preload" href="assets/fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/site.css">
+  <noscript><style>
+    .playground, .panel.chart, .container-demo, .proof, .section-heading .segmented, #copy, #menu {display:none}
+    .hero, .split {grid-template-columns:100%}
+    @media(max-width:940px){ .nav nav {display:flex;position:static;overflow:auto} }
+  </style></noscript>
+  <script defer src="assets/site.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">[[Skip to content||跳到正文]]</a>
+  <header class="masthead">
+    <div class="wrap nav">
+      <a class="brand" href="$home"><img src="assets/mark.svg" alt="" width="34" height="34">rattle-roaringbitmap</a>
+      <nav id="navigation" aria-label="[[Main navigation||主导航]]">
+        <a href="${root}#containers">[[How it works||工作原理]]</a>
+        <a href="${root}#benchmarks">[[Benchmarks||性能实测]]</a>
+        <a href="${root}#proofs">[[Proofs||形式化证明]]</a>
+        <a href="$essay" $current>[[Article||技术文章]]</a>
+      </nav>
+      <div class="utilities">
+        <a class="language" data-language href="$alternate" lang="$other" hreflang="$other">$globe [[中文||EN]]</a>
+        <a class="github" href="$repo" aria-label="[[View on GitHub||在 GitHub 查看]]">$github<span>GitHub</span>$external</a>
+        <button id="menu" type="button" aria-expanded="false" aria-controls="navigation" aria-label="[[Menu||菜单]]">$menu</button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+$content
+  </main>
+  <footer>
+    <div class="wrap footer-row">
+      <a class="brand" href="$home"><img src="assets/mark.svg" alt="" width="29" height="29">rattle-roaringbitmap</a>
+      <span class="license"><a href="$repo/blob/main/LICENSE-MIT">MIT</a> [[or||或]] <a href="$repo/blob/main/LICENSE-APACHE">Apache-2.0</a></span>
+      <div class="footer-links">
+        <a href="$repo/releases">[[Releases||版本发布]]</a>
+        <a href="$repo/issues">[[Issues||反馈问题]]</a>
+        <a href="$repo">GitHub $external</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

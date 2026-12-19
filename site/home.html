@@ -1,0 +1,144 @@
+<section class="hero wrap">
+  <div class="intro">
+    <div class="eyebrow"><a class="version" href="$repo/releases/tag/v0.2.0"><i></i>v0.2.0 $external</a> [[Research preview||研究预览版]]</div>
+    <h1>[[Roaring bitmaps<br>in <em>Rattle.</em>||用 <em>Rattle</em> 构建<br>Roaring 位图]]</h1>
+    <p>[[A 32-bit integer set with AVX2 operations. AnTT proves that switching between arrays and bitmaps preserves every member.||支持 AVX2 加速的 32 位整数集合。AnTT 已证明数组和位图双向转换时，集合成员保持不变。]]</p>
+    <div class="actions">
+      <a class="primary" href="#start">[[Get started||快速上手]] $arrow</a>
+      <a class="secondary" href="$essay">$book [[Read the article||阅读技术文章]]</a>
+    </div>
+    <div class="platform">$chip x86-64 Linux <span>·</span> AVX2 <span>·</span> MIT / Apache-2.0</div>
+  </div>
+  <div class="playground" role="group" aria-label="[[Explore set operations on 64 positions||体验 64 个位置上的集合运算]]">
+    <div class="isometric">
+      $board
+      <span class="set-label set-a"><i></i>A <b id="count-a"></b></span>
+      <span class="set-label set-b"><i></i>B <b id="count-b"></b></span>
+    </div>
+    <div class="board-controls">
+      <div class="segmented" id="operation" role="group" aria-label="[[Set operation||集合运算]]">
+        <button data-op="union" aria-pressed="true"><span>∪</span> [[Union||并集]]</button>
+        <button data-op="intersection" aria-pressed="false"><span>∩</span> [[Intersection||交集]]</button>
+        <button data-op="difference" aria-pressed="false"><span>−</span> [[Difference||差集]]</button>
+      </div>
+      <button class="icon-button" id="shuffle" aria-label="[[Change input sets||更换输入集合]]" title="[[Change input sets||更换输入集合]]">$shuffle</button>
+    </div>
+    <div class="board-caption"><output id="members" aria-live="polite"></output> <span>[[64 positions||64 个位置]]</span><span class="common">[[In both||共有]]</span></div>
+  </div>
+</section>
+<div class="wrap figures">
+  <a href="#benchmarks"><strong>$speedup<em>×</em></strong><span>[[Faster sparse difference||稀疏差集加速比]]<small>[[vs. Rattle v0.1.0||对比 Rattle v0.1.0]]</small></span></a>
+  <a href="#containers"><strong>4,096</strong><span>[[Array capacity||数组容器容量]]<small>[[members per container||每个容器的成员数上限]]</small></span></a>
+  <a href="#proofs"><strong>65,536</strong><span>[[Bits covered by proof||证明覆盖的位数]]<small>[[per dense operation||每次稠密容器运算]]</small></span></a>
+</div>
+
+<section id="containers" class="section wrap split">
+  <div>
+    <div class="kicker">01 / [[How it works||工作原理]]</div>
+    <h2>[[One set.<br>Two ways to store it.||同一个集合，<br>两种存储方式。]]</h2>
+    <p>[[The high 16 bits select a container. The low 16 identify a member inside it. A sorted array of 4,096 two-byte integers takes exactly as much space as an 8 KiB bitmap.||高 16 位选中一个容器，低 16 位标识容器内的成员。4,096 个双字节整数排成有序数组，数据恰好占用 8 KiB，与位图相同。]]</p>
+    <p>[[Insert 3 to cross that threshold. Remove it to switch back. Follow member 5 through both conversions.||插入 3，跨过切换阈值。再删除 3，切回原来的存储方式。观察成员 5 在两种表示中的位置。]]</p>
+    <a class="text-link" href="$code/src/container.rt">[[Read the container code||查看容器源码]] $external</a>
+  </div>
+  <div class="panel container-demo">
+    <div class="id-line"><code>0x<span>002A</span><b>0005</b></code><span>[[Container 42||容器 42]]</span></div>
+    <div class="demotitle"><strong id="store-type">[[Sorted array||有序数组]]</strong><span id="cardinality"></span></div>
+    <div class="cells" id="storage" aria-live="polite"></div>
+    <div class="demo-info"><span id="layout"></span><span class="stays">$check [[5 is present||5 仍在集合中]]</span></div>
+    <div class="toggle-line">
+      <button id="convert" class="primary"></button>
+      <span>[[Simulation · first 8 slots||模拟 · 前 8 个位置]]</span>
+    </div>
+  </div>
+</section>
+
+<section class="tint" id="benchmarks">
+  <div class="wrap section">
+    <div class="kicker">02 / [[Benchmarks||性能实测]]</div>
+    <div class="section-heading">
+      <h2>[[Rattle vs. Rust vs. C||Rattle、Rust 与 C]]</h2>
+      <div class="segmented" id="dataset" role="group" aria-label="[[Dataset||数据集]]">
+        <button aria-pressed="true" data-case="sparse">[[Sparse||稀疏数据]]</button>
+        <button aria-pressed="false" data-case="census">Census</button>
+      </div>
+    </div>
+    <p id="dataset-info"></p>
+    <noscript>$comparison</noscript>
+    <div class="panel chart">
+      <div class="chart-ops" id="workload" role="group" aria-label="[[Workload||工作负载]]">
+        <button data-op="union" aria-pressed="false">[[Union||并集]]</button>
+        <button data-op="intersection" aria-pressed="false">[[Intersection||交集]]</button>
+        <button data-op="difference" aria-pressed="true">[[Difference||差集]]</button>
+        <button data-op="insert" aria-pressed="false">[[Insert||插入]]</button>
+        <button data-op="contains" aria-pressed="false">[[Lookup||查询]]</button>
+      </div>
+      <div class="plot">
+        <div class="bars" id="bars" aria-live="polite">
+          <p class="micro">[[Median time · <span class="unit">µs</span> · lower is faster||耗时中位数 · 微秒 · 越低越快]]</p>
+          $bars
+        </div>
+        <div class="delta">
+          <p class="micro">[[Rattle · v0.1.0 ÷ v0.2.0||Rattle · v0.1.0 ÷ v0.2.0]]</p>
+          <strong id="ratio"></strong>
+          <p id="baseline"></p>
+          <p id="workload-info"></p>
+        </div>
+      </div>
+    </div>
+    <p class="bench-note">[[roaring-rs 0.12.0 · CRoaring 5.7.0 · Median of 12 rounds on one Xeon Platinum 8592+ logical CPU. The order of all four binaries rotated each round. Small sets can be slower than in v0.1.0.||roaring-rs 0.12.0 · CRoaring 5.7.0 · 在同一个 Xeon Platinum 8592+ 逻辑核上轮换执行四个程序，取 12 轮中位数。只有一两个元素时，部分操作可能比 v0.1.0 慢。]]</p>
+    <div class="link-row"><a class="text-link" href="$repo/blob/main/bench/SIMD.md">[[All results and methodology||完整结果与测试方法]] $external</a>
+    <a class="text-link" href="assets/simd-samples.csv" download>[[Download raw CSV||下载原始 CSV]] $download</a></div>
+    <script type="application/json" id="samples">$samples</script>
+  </div>
+</section>
+
+<section class="wrap section split" id="proofs">
+  <div>
+    <div class="kicker">03 / [[Proofs||形式化证明]]</div>
+    <h2>[[Break the proof.||试着让证明失败。]]</h2>
+    <p>[[A union must keep every member present in either input. Swap OR for AND and see which bits disappear. This eight-bit example illustrates the contract checked by AnTT.||并集必须保留任意一方出现的所有成员。把按位或改成按位与，看看哪些位会丢失。这里用 8 位演示 AnTT 检查的契约。]]</p>
+    <p>[[Run <code>make rejection</code> to see the compiler catch this change in a temporary copy.||运行 <code>make rejection</code>，看编译器如何在临时副本中发现这处改动。]]</p>
+    <div class="link-row">
+      <a class="text-link" href="$code/proofs/Lib.antt">[[Word proof||机器字证明]] $external</a>
+      <a class="text-link" href="$code/proofs/Dense.antt">[[Dense SIMD||稠密 SIMD]] $external</a>
+      <a class="text-link" href="$code/proofs/Sparse.antt">[[Sparse mask||稀疏掩码]] $external</a>
+    </div>
+  </div>
+  <div class="terminal proof">
+    <div class="fileline"><span>src/word.rt</span><span>[[Illustration||原理演示]]</span></div>
+    <div class="program"><code>word::union</code>
+      <div id="operator" class="segmented" role="group" aria-label="[[Operator||运算符]]">
+        <button data-op="or" aria-pressed="true">a | b</button>
+        <button data-op="and" aria-pressed="false">a &amp; b</button>
+      </div>
+    </div>
+    <div id="bit-check"></div>
+    <div id="verdict" aria-live="polite"></div>
+  </div>
+</section>
+
+<section class="wrap feature">
+  <div class="kicker">[[Engineering notes||技术文章]] / [[5 min read||阅读约 5 分钟]]</div>
+  <h2>$essay_title</h2>
+  <p>[[The sparse benchmark and the Census data tell different stories. Follow one integer through the layout, the proof and the CPU instructions.||稀疏数据和 Census 的测试结果为何不同？从一个整数出发，看懂数据布局、证明和 CPU 指令如何影响性能。]]</p>
+  <a class="primary" href="$essay">[[Read the article||阅读全文]] $next</a>
+</section>
+
+<section class="wrap section split" id="start">
+  <div>
+    <div class="kicker">04 / [[Get started||快速上手]]</div>
+    <h2>[[Run it locally.||在本地运行。]]</h2>
+    <p>[[Use x86-64 Linux with AVX2, Bash, Make, Python 3 and rustc. These commands assume the <a href="$repo#run-the-checks">pinned Rattle toolchain</a> is already extracted beside the repository.||请准备支持 AVX2 的 x86-64 Linux、Bash、Make、Python 3 和 rustc。以下命令假设<a href="$repo/blob/main/README.zh-CN.md#本地运行">指定版本的 Rattle 工具链</a>已解压到仓库同级目录。]]</p>
+    <p>[[Rattle is an <a href="https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md">unaudited research preview</a>. The sparse merge, compaction, padding and outer directory still rely on tests for functional correctness.||Rattle 是<a href="https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md">未经安全审计的研究预览版</a>。稀疏合并、压缩写入、尾部填充和外层目录的功能正确性仍靠测试检查。]]</p>
+  </div>
+  <div class="terminal shell">
+    <div class="fileline">Bash<button id="copy">$copy <span>[[Copy||复制]]</span></button></div>
+    <pre><code id="commands">git clone --branch v0.2.0 $repo.git
+cd rattle-roaringbitmap
+export RATTLE_HOME="$$(realpath ../rattle-x86_64-linux)"
+export PATH="$$RATTLE_HOME/bin:$$PATH"
+make check
+make release
+make bench-smoke</code></pre>
+  </div>
+</section>
