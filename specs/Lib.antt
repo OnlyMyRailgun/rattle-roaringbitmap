@@ -3,13 +3,15 @@
 -- Functional model of a Roaring key and its container. These theorems
 -- describe pure operations. They do not assume the Rattle code realizes them.
 from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
-from Rattle.rattle_roaringbitmap.types use container-Op as Operation
+from native.List use get_or, take
+from Rattle.core.specs.Numbers.Bits use count_ones
+from Rattle.rattle_roaringbitmap.types use container-Op as Operation, container-runs-Run as Run
 from native.Bits use
     bit_not, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit-cond,
     test_bit-two-pow, zero-test_bit
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌∷◌, ◌++◌
+from std.List use List, [], map, ◌∷◌, ◌++◌
 from std.Path use refl, ◌≡◌
 from Prim use Unit, tt
 
@@ -142,3 +144,42 @@ abbrev pub apply_bit : Operation → Bool → Bool → Bool
 apply_bit Operation.Union a b = a || b
 apply_bit Operation.Intersection a b = a && b
 apply_bit Operation.Difference a b = a && not b
+
+-- Membership in a union of inclusive intervals, independent of their order.
+unfoldable pub in_runs : List Run → ℕ → Bool
+in_runs [] y = false
+in_runs (r ∷ rs) y = (leb r.start y && leb y r.end) || in_runs rs y
+
+-- Retain the selected indices in their original order.
+abbrev pub pick_lanes : ℕ → List ℕ → List ℕ
+pick_lanes mask [] = []
+pick_lanes mask (i ∷ rest) =
+    let suffix = pick_lanes mask rest in
+    cond (eqb (mask / 2 ^ i % 2) 1) (i ∷ suffix) suffix
+
+unfoldable pub selected : ℕ → List ℕ
+selected mask = pick_lanes mask [ 0, 1, 2, 3, 4, 5, 6, 7 ]
+
+-- Only the selected prefix is consumed by callers. The rest of the
+-- shuffled vector has no specified value.
+abbrev pub compressed : List ℕ → ℕ → List ℕ → Type 0
+compressed source mask result = mask < 256 →
+    take (count_ones 64 mask) result ≡ map (λ i. get_or source i 0) (selected mask)
+
+-- Suppress adjacent duplicates, including a duplicate across vector boundaries.
+abbrev pub unique : List ℕ → ℕ → List ℕ
+unique [] last = []
+unique (x ∷ xs) last =
+    let suffix = unique xs x in cond (eqb x last) suffix (x ∷ suffix)
+
+-- A sorted input with n elements at or below threshold t has exactly n
+-- leading false bits under the strict greater-than comparison.
+abbrev pub stripe : ℕ → List Bool
+stripe n = [ leb n 0, leb n 1, leb n 2, leb n 3, leb n 4, leb n 5, leb n 6, leb n 7 ]
+
+-- Merging two such profiles produces n + m leading false bits. For all
+-- thresholds together this fixes both order and multiplicities.
+abbrev pub merged : List ℕ → List ℕ → List ℕ → Type 0
+merged a b out = (t n m : ℕ) → n < 9 → m < 9 →
+    map (ltb t) a ≡ stripe n → map (ltb t) b ≡ stripe m →
+    (j : ℕ) → j < 16 → ltb t (get_or out j 0) ≡ leb (n + m) j

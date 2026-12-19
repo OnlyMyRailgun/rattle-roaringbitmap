@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Sorted, inclusive intervals. Consecutive runs have at least one gap.
+use super::Op;
+
+#[derive(Clone)]
+pub struct Run {
+    pub start: u16,
+    pub end: u16,
+}
+
+pub fn cardinality(runs: &[Run]) -> usize {
+    let mut count = 0;
+    for r in runs {
+        count += (r.end - r.start) as usize + 1;
+    }
+    count
+}
+
+// The first run that could contain x, or the insertion point in a gap.
+fn locate(runs: &[Run], x: u16) -> usize {
+    runs.partition_point(|r| r.end < x)
+}
+
+pub fn contains(runs: &[Run], x: u16) -> bool {
+    let i = locate(runs, x);
+    i < runs.len() && runs[i].start <= x
+}
+
+pub fn insert(runs: &mut Vec<Run>, x: u16) -> bool {
+    let i = locate(runs, x);
+    if i < runs.len() && runs[i].start <= x {
+        return false;
+    }
+    // In the gap, the left end is below x and the right start is above x.
+    let left = i > 0 && runs[i - 1].end + 1 == x;
+    let right = i < runs.len() && x + 1 == runs[i].start;
+    if left && right {
+        let end = runs.remove(i).end;
+        runs[i - 1].end = end;
+    } else if left {
+        runs[i - 1].end = x;
+    } else if right {
+        runs[i].start = x;
+    } else {
+        runs.insert(i, Run { start: x, end: x });
+    }
+    true
+}
+
+pub fn remove(runs: &mut Vec<Run>, x: u16) -> bool {
+    let i = locate(runs, x);
+    if i == runs.len() || runs[i].start > x {
+        return false;
+    }
+    let end = runs[i].end;
+    if runs[i].start == end {
+        runs.remove(i);
+    } else if runs[i].start == x {
+        runs[i].start = x + 1;
+    } else {
+        runs[i].end = x - 1;
+        if x < end {
+            runs.insert(i + 1, Run { start: x + 1, end });
+        }
+    }
+    true
+}
+
+// Even edges enter a run, odd edges leave it. Widen before adding one
+// so that a run containing u16::MAX has a real closing edge at 65536.
+fn edge(runs: &[Run], i: usize) -> u32 {
+    if i / 2 == runs.len() {
+        return u32::MAX;
+    }
+    let r = &runs[i / 2];
+    if i % 2 == 0 {
+        r.start as u32
+    } else {
+        r.end as u32 + 1
+    }
+}
+
+pub fn combine(a: &[Run], b: &[Run], op: Op) -> Vec<Run> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut j = 0;
+    let mut inside = false;
+    let mut start = 0;
+    while i < 2 * a.len() || j < 2 * b.len() {
+        let x = edge(a, i);
+        let y = edge(b, j);
+        let p = x.min(y);
+        // Consume coincident edges together. Adjacent intervals in the
+        // union then produce no spurious close/reopen at their boundary.
+        if x == p {
+            i += 1;
+        }
+        if y == p {
+            j += 1;
+        }
+        let left = i % 2 != 0;
+        let right = j % 2 != 0;
+        let next = match op {
+            Op::Union => left || right,
+            Op::Intersection => left && right,
+            Op::Difference => left && !right,
+        };
+        if !inside && next {
+            start = p as u16;
+        } else if inside && !next {
+            out.push(Run {
+                start,
+                end: (p - 1) as u16,
+            });
+        }
+        inside = next;
+    }
+    out
+}
+
+// Append values in ascending order, coalescing runs across word boundaries.
+fn append(out: &mut Vec<Run>, start: u16, end: u16) {
+    if let Some(last) = out.last_mut() {
+        if last.end as u32 + 1 == start as u32 {
+            last.end = end;
+            return;
+        }
+    }
+    out.push(Run { start, end });
+}
+
+pub fn from_array(values: &[u16]) -> Vec<Run> {
+    let mut out = Vec::new();
+    for &x in values {
+        append(&mut out, x, x);
+    }
+    out
+}
+
+// Scan consecutive bits together. A 2048th run makes the payload larger
+// than a bitmap, even if every remaining bit were zero.
+pub fn from_words(words: &[u64]) -> Option<Vec<Run>> {
+    let mut out = Vec::new();
+    for i in 0..words.len() {
+        let mut bits = words[i];
+        while bits != 0 {
+            let start = bits.trailing_zeros();
+            let stop = start + (!(bits >> start)).trailing_zeros();
+            let base = i as u32 * 64;
+            append(&mut out, (base + start) as u16, (base + stop - 1) as u16);
+            if out.len() > 2047 { return None; }
+            if stop == 64 { break; }
+            bits &= u64::MAX << stop;
+        }
+    }
+    Some(out)
+}
+
+ghost { from native.Bits use test_bit };
+ghost { from native.Bool use leb };
+ghost { from native.List use get_or };
+ghost { from Rattle.rattle_roaringbitmap.specs use member };
+
+#[total]
+#[inline]
+fn interval_mask(start: u16, end: u16, i: usize) -> u64
+    requires { start / 64 ≤ i }
+    requires { i ≤ end / 64 }
+    ensures { (j : ℕ) → j < 64 → test_bit result j ≡ (leb start (i * 64 + j) && leb (i * 64 + j) end) }
+{
+    let lo = if i == start as usize / 64 { start % 64 } else { 0 };
+    let hi = if i == end as usize / 64 { 63 - end % 64 } else { 0 };
+    (u64::MAX << lo) & (u64::MAX >> hi)
+}
+
+#[total]
+fn add_interval(words: &mut [u64], start: u16, end: u16)
+    requires { length words.old ≡ 1024 }
+    ensures { length words.new ≡ 1024 }
+    ensures membership {
+        (x : ℕ) → member (λ i. get_or words.new i 0) x ≡
+            (member (λ i. get_or words.old i 0) x || (leb start x && leb x end))
+    }
+{
+    let first = start as usize / 64;
+    let last = end as usize / 64;
+    for i in first..last + 1 {
+        let bits = interval_mask(start, end, i);
+        words[i] |= bits;
+    }
+}
+
+// Apply masks only to the words touched by each interval. The last word
+// of a run may be the first word of the next one.
+#[total]
+pub fn to_words(runs: &[Run]) -> Vec<u64>
+    ensures { length result ≡ 1024 }
+    ensures membership { (x : ℕ) → member (λ i. get_or result i 0) x ≡ specs.in_runs runs.now x }
+{
+    let mut words = vec![0u64; 1024];
+    for r in runs {
+        add_interval(&mut words, r.start, r.end);
+    }
+    words
+}
+
+pub fn visit(runs: &[Run], mut emit: impl FnMut(u16)) {
+    for r in runs {
+        for x in r.start as u32..r.end as u32 + 1 {
+            emit(x as u16);
+        }
+    }
+}

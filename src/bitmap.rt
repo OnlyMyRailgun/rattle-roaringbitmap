@@ -2,6 +2,8 @@
 
 use crate::container::{Container, Op};
 use crate::word;
+mod portable;
+pub use self::portable::DecodeError;
 
 /// Nonempty containers, strictly ordered by their high 16 bits.
 /// The total can reach 2^32, so it cannot itself be a u32.
@@ -27,15 +29,52 @@ impl RoaringBitmap {
         self.blocks.is_empty()
     }
 
-    /// Returns (array blocks, bitmap blocks) for inspecting the storage mix.
+    /// Returns (array blocks, bitmap blocks). Runs are counted separately.
     pub fn container_counts(&self) -> (usize, usize) {
+        let mut arrays = 0;
         let mut dense = 0;
         for block in &self.blocks {
             if block.is_dense() {
                 dense += 1;
+            } else if !block.is_run() {
+                arrays += 1;
             }
         }
-        (self.blocks.len() - dense, dense)
+        (arrays, dense)
+    }
+
+    pub fn run_container_count(&self) -> usize {
+        let mut count = 0;
+        for block in &self.blocks {
+            if block.is_run() {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Switch only when a run payload is smaller. Returns true if any
+    /// container changed. Ordinary inserts do not initiate run compression.
+    pub fn run_optimize(&mut self) -> bool {
+        let mut changed = false;
+        for block in &mut self.blocks {
+            if block.run_optimize() {
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Return to array/bitmap-only storage, including for portable output.
+    /// Returns true if at least one run container was converted.
+    pub fn remove_run_compression(&mut self) -> bool {
+        let mut changed = false;
+        for block in &mut self.blocks {
+            if block.remove_run_compression() {
+                changed = true;
+            }
+        }
+        changed
     }
 
     fn find(&self, key: u16) -> Result<usize, usize> {

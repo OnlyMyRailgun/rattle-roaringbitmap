@@ -1,0 +1,26 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Portable ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rattle_roaringbitmap.crate.needs use
+    bitmap-portable-read16-returns-goal, bitmap-portable-read32-returns-goal
+from native.List use get_elem?-eq-get_or
+
+-- Connect each byte fetched from the input slice to the little-endian
+-- specification of the integer constructor.
+pub bitmap-portable-read16-returns {𝓁} : bitmap-portable-read16-returns-goal {𝓁}
+bitmap-portable-read16-returns k =
+    let bytes = k.args.data.now in
+    grind_qf (k.from_le_bytes.ensures.value.0,
+        get_elem?-eq-get_or bytes 0 k.check_bound.ensures.value,
+        get_elem?-eq-get_or bytes 0 k.check_bound-2.ensures.value)
+
+pub bitmap-portable-read32-returns {𝓁} : bitmap-portable-read32-returns-goal {𝓁}
+bitmap-portable-read32-returns k =
+    let bytes = k.args.data.now in
+    grind_qf (k.from_le_bytes.ensures.value.0,
+        get_elem?-eq-get_or bytes 0 k.check_bound.ensures.value,
+        get_elem?-eq-get_or bytes 0 k.check_bound-2.ensures.value,
+        get_elem?-eq-get_or bytes 0 k.check_bound-3.ensures.value,
+        get_elem?-eq-get_or bytes 0 k.check_bound-4.ensures.value)

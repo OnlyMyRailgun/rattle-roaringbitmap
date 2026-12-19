@@ -1,0 +1,213 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Compact {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, zero, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.rattle_roaringbitmap.crate.needs {𝓁} use
+    container-sparse-compact-returns-goal, container-sparse-emit-returns-goal,
+    container-sparse-emit-returns-clause-prefix-goal, container-sparse-emit-returns-clause-suffix-goal
+from Rattle.rattle_roaringbitmap.crate.contracts {𝓁} use container-sparse-PACK-value as table
+from Rattle.rattle_roaringbitmap.specs use selected, pick_lanes, unique
+from Rattle.core.specs.Numbers.Bits use count_ones, little_endian
+from RattleLanguage.Target use address_space
+from native.Bits use
+    bit_and-two-pow-sub-one, bit_and-le_right, bit_or-lt-two-pow, test_bit, test_bit_def,
+    test_bit-bit_and, test_bit-bit_or, zero-test_bit, one-test_bit, test_bit-cond
+from native.Bool use all_below, eq_of_all_below, eqb, leb, ltb, of_all_below
+from native.List use
+    drop, drop_left, take-append_of_le, ext_get_or, get_or-append_right, get_elem?,
+    get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-drop,
+    get_or-map_same, get_or-take, length, lengths, take
+from std.Bool use Bool, true, false, not, cond, ◌&&◌
+from std.List use List, [], map, zip_with, ◌∷◌, ◌++◌
+from std.Option use some
+from std.Path use ap, refl, ◌≡◌, ◌∙◌
+from Prim use Unit, tt
+from Rattle.core.specs.Lemmas.Numbers.Simd use test_bit-bitmask, get_or-zip_with
+
+-- Read the compiler's value of PACK. A changed byte in that static must
+-- agree with the same lane-selection specification.
+lookup : ℕ → ℕ
+lookup mask = get_or (get_or table (mask / 16) []) (mask % 16) 0
+
+-- For each live output lane the table must point at both bytes of a
+-- selected input lane. Lanes beyond the output prefix are irrelevant.
+abbrev picks : ℕ → ℕ → Bool
+picks m j =
+    let src = get_or (selected m) j 0 in
+    let indices = little_endian 16 (lookup m) in
+    ltb src 8 && eqb (get_or indices (2 * j) 0) (2 * src)
+              && eqb (get_or indices (2 * j + 1) 0) (2 * src + 1)
+
+table_correct : (m j : ℕ) → m < 256 → j < length (selected m) → picks m j ≡ true
+unfolding selected lookup
+table_correct m j bounded in_range =
+    let cases = of_all_below 256 (λ mask. all_below (length (selected mask)) (picks mask)) refl in
+    of_all_below (length (selected m)) (picks m) (cases m bounded) j in_range
+
+small : (m : ℕ) → m < 256 → length (selected m) ≤ 8
+unfolding selected
+small m bounded =
+    grind_qf (of_all_below 256 (λ k. leb (length (selected k)) 8) refl m bounded)
+
+size : (m : ℕ) → m < 256 → length (selected m) ≡ count_ones 64 m
+unfolding selected
+size = eq_of_all_below 256 (λ m. length (selected m)) (count_ones 64) refl
+
+read : {A : Type 0} (xs : List A) (i : ℕ) (d value : A) →
+    get_elem? xs i ≡ some value → get_or xs i d ≡ value
+read xs i d value h =
+    grind_qf (get_elem?-eq-get_or xs d {n = i}, get_elem?-eq-none xs {n = i})
+
+entry : (m : ℕ) (row : List ℕ) (encoded : ℕ) →
+    get_elem? table (m / 16) ≡ some row → get_elem? row (m % 16) ≡ some encoded →
+    lookup m ≡ encoded
+unfolding lookup
+entry m row encoded h1 h2 =
+    rw (read table (m / 16) [] row h1) (read row (m % 16) 0 encoded h2)
+
+byte_pair : (bytes : List ℕ) (i value : ℕ) →
+    take 2 (drop (2 * i) bytes) ≡ little_endian 2 value →
+    (get_or bytes (2 * i) 0 ≡ value % 256)
+      × (get_or bytes (2 * i + 1) 0 ≡ value / 256 % 256)
+byte_pair bytes i value is =
+    let low = ap (λ xs. get_or xs 0 0) is in
+    let high = ap (λ xs. get_or xs 1 0) is in
+    grind_qf (get_or-take 2 (drop (2 * i) bytes) 0 0 omega,
+      get_or-take 2 (drop (2 * i) bytes) 1 0 omega,
+      get_or-drop (2 * i) bytes 0 0, get_or-drop (2 * i) bytes 1 0)
+
+-- Use the byte offsets with the actual swizzle contract. Both halves
+-- of the destination u16 must match the same source u16.
+lane : (m j : ℕ) (bytes order : List ℕ) (src dst : ℕ)
+    → m < 256 → j < length (selected m) → length order ≡ 16
+    → order ≡ little_endian 16 (lookup m)
+    → src < 65536 → dst < 65536
+    → take 2 (drop (2 * get_or (selected m) j 0) bytes) ≡ little_endian 2 src
+    → take 2 (drop (2 * j) (map (λ index. get_or bytes index 0) order)) ≡ little_endian 2 dst
+    → dst ≡ src
+lane m j bytes order src dst bounded fits len idx src_bound dst_bound before after =
+    let src_pair = byte_pair bytes _ src before in
+    let dst_pair = byte_pair _ j dst after in
+    let shuf = λ (i : ℕ). get_or bytes i 0 in
+    let size = small m bounded in
+    grind_qf (table_correct m j bounded fits, get_or-map_same order 0 (2 * j) shuf omega,
+      get_or-map_same order 0 (2 * j + 1) shuf omega)
+
+pub container-sparse-compact-returns : container-sparse-compact-returns-goal
+container-sparse-compact-returns k bounded =
+    let m = k.args.mask in
+    let hi : bit_and (m / 16) 15 % address_space k.target ≡ m / 16 =
+      grind_qf (bit_and-two-pow-sub-one 4 (m / 16)) in
+    let lo : bit_and m 15 % address_space k.target ≡ m % 16 =
+      grind_qf (bit_and-two-pow-sub-one 4 m) in
+    let slot = entry m k.element-value.value k.element-value-2.value
+      (rw hi at k.element-value.is) (rw lo at k.element-value-2.is) in
+    let order = k.from_array-order.result in
+    let idx : order ≡ little_endian 16 (lookup m) =
+      rw (k.from_array-order.ensures.value, k.to_le_bytes.ensures.value, slot) in
+    let width = small m bounded in
+    rw (← size m bounded) (
+      ext_get_or 0 _ _ (omega lengths) λ j h.
+        let valid : j < length (selected m) = omega lengths in
+        let index = get_or (selected m) j 0 in
+        let lower : index < 8 = grind_qf (table_correct m j bounded valid) in
+        rw (get_or-take _ _ _ _ valid, get_or-map_same _ _ _ _ valid)
+          (lane m j k.to_le_bytes-2.result order _ _ bounded valid k.from_array-order.range-length idx
+            (k.ranges.v-lanes index lower) (k.from_le_bytes.range-lanes j omega)
+            (k.to_le_bytes-2.ensures.value index lower)
+            (rw k.swizzle_dyn.ensures.value at (k.from_le_bytes.ensures.value j omega))))
+
+-- Duplicate elimination in union uses the same shuffle as intersection
+-- and difference. A lane is retained when it changes from its predecessor.
+abbrev Marks : List ℕ → ℕ → List ℕ → ℕ → Type 0
+Marks v m [] prev = Unit {0}
+Marks v m (i ∷ rest) prev =
+    (test_bit m i ≡ not (eqb (get_or v i 0) prev)) × Marks v m rest (get_or v i 0)
+
+dedup : (v : List ℕ) (m : ℕ) (indices : List ℕ) (prev : ℕ) → Marks v m indices prev →
+    map (λ i. get_or v i 0) (pick_lanes m indices)
+    ≡ unique (map (λ i. get_or v i 0) indices) prev
+dedup v m [] prev h = refl
+dedup v m (i ∷ rest) prev h =
+    grind_qf (test_bit_def m i, dedup v m rest (get_or v i 0) h.1)
+
+identity : (v : List ℕ) → length v ≡ 8 →
+    map (λ i. get_or v i 0) [ 0, 1, 2, 3, 4, 5, 6, 7 ] ≡ v
+identity [] h = absurd omega
+identity (_ ∷ []) h = absurd omega
+identity (_ ∷ _ ∷ []) h = absurd omega
+identity (_ ∷ _ ∷ _ ∷ []) h = absurd omega
+identity (_ ∷ _ ∷ _ ∷ _ ∷ []) h = absurd omega
+identity (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) h = absurd omega
+identity (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) h = absurd omega
+identity (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) h = absurd omega
+identity (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) h = refl
+identity (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) h = absurd omega
+
+adjacent : (v : List ℕ) (last m : ℕ) → length v ≡ 8 →
+    ((i : ℕ) → i < 8 → test_bit m i ≡ not (eqb (get_or v i 0) (get_or (last ∷ v) i 0))) →
+    map (λ i. get_or v i 0) (selected m) ≡ unique v last
+unfolding selected
+adjacent v last m len h =
+    dedup v m [ 0, 1, 2, 3, 4, 5, 6, 7 ] last
+      (h 0 omega, (h 1 omega, (h 2 omega, (h 3 omega, (h 4 omega, (h 5 omega, (h 6 omega, (h 7 omega, tt))))))))
+    ∙ ap (λ xs. unique xs last) (identity v len)
+
+-- Rotation supplies the preceding element for lanes 1..7. Lane 0 must
+-- be compared with the last value from the preceding vector instead.
+flags_correct : (v before : List ℕ) (last raw i : ℕ) → i < 8 → length v ≡ 8 → length before ≡ 8 →
+    get_elem? before i ≡ get_elem? (v ++ v) (7 + i) →
+    test_bit raw i ≡ not (eqb (get_or v i 0) (get_or before i 0)) →
+    test_bit (bit_or (bit_and raw 254) (cond (not (eqb (get_or v 0 0) last)) 1 0)) i
+    ≡ not (eqb (get_or v i 0) (get_or (last ∷ v) i 0))
+flags_correct v before last raw zero h vl bl at flag =
+    rw (test_bit-bit_or, test_bit-bit_and, test_bit-cond) (grind_qf (one-test_bit 0, zero-test_bit 0, off))
+  where
+    off : test_bit 254 0 ≡ false
+    off = unfold test_bit in refl
+flags_correct v before last raw (suc j) h vl bl at flag =
+    let bit : test_bit 254 (suc j) ≡ true =
+      of_all_below 7 (λ k. test_bit 254 (suc k)) (unfold test_bit in refl) j omega in
+    let prev : get_or before (suc j) 0 ≡ get_or v j 0 =
+      grind_qf (get_elem?-eq-get_or before 0 {n = suc j} omega,
+         get_elem?-eq-get_or (v ++ v) 0 {n = 7 + suc j} (omega lengths),
+         get_or-append_right v v 0 (7 + suc j) omega) in
+    rw (test_bit-bit_or, test_bit-bit_and, bit, flag, prev)
+      (grind_qf (one-test_bit (suc j), zero-test_bit (suc j)))
+
+pub container-sparse-emit-returns : container-sparse-emit-returns-goal
+container-sparse-emit-returns k =
+    let within : k.mask.result < 256 =
+      rw k.mask.is (bit_or-lt-two-pow 8 _ _ (omega (bit_and-le_right k.to_bitmask.result 254)) grind_qf) in
+    omega (size k.mask.result within, small k.mask.result within)
+
+pub container-sparse-emit-returns-clause-suffix : container-sparse-emit-returns-clause-suffix-goal
+container-sparse-emit-returns-clause-suffix k =
+    rw (k.end-out, k.copy_to_slice.ensures.value)
+       (grind_qf (drop_left k.compact.result (drop 8 k.args.out.old)))
+
+pub container-sparse-emit-returns-clause-prefix : container-sparse-emit-returns-clause-prefix-goal
+container-sparse-emit-returns-clause-prefix k =
+    let v = k.args.v in
+    let before = k.rotate_elements_right-before.result in
+    let last = k.args.last in
+    let m = k.mask.result in
+    let within : m < 256 =
+      rw k.mask.is (bit_or-lt-two-pow 8 _ _ (omega (bit_and-le_right k.to_bitmask.result 254)) grind_qf) in
+    let selected_ok = k.compact.ensures.value within in
+    let width = small m within in
+    let exact = size m within in
+    let first : k.index-v.result.now ≡ get_or v 0 0 = grind_qf (get_elem?-eq-get_or v 0 {n = 0} omega) in
+    let mask : m ≡ bit_or (bit_and k.to_bitmask.result 254) (cond (not (eqb (get_or v 0 0) last)) 1 0) =
+      grind_qf in
+    let flags : (i : ℕ) → i < 8 → test_bit m i ≡ not (eqb (get_or v i 0) (get_or (last ∷ v) i 0)) =
+      λ i h. rw mask (flags_correct v before last k.to_bitmask.result i h
+        k.ranges.v-length k.rotate_elements_right-before.range-length
+        (k.rotate_elements_right-before.ensures.value i h)
+        (rw (k.to_bitmask.ensures.bits, test_bit-bitmask, k.simd_ne.ensures.value,
+          get_or-map_same (zip_with eqb v before) false i not (omega lengths),
+          get_or-zip_with eqb v before i 0 0 false omega omega))) in
+    rw (k.end-out, k.copy_to_slice.ensures.value, take-append_of_le _ _ _ omega)
+       (grind_qf (adjacent v last m k.ranges.v-length flags))

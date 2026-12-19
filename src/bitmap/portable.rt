@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Little-endian 32-bit Roaring portable format. The header determines the
+//! layout. In particular, a run-aware cookie can have no run flags set.
+use super::RoaringBitmap;
+use crate::container::runs::Run;
+use crate::container::{Container, Store, ARRAY_LIMIT};
+
+const NO_RUN: u32 = 12346;
+const WITH_RUN: u32 = 12347;
+const OFFSET_THRESHOLD: usize = 4;
+const MAX_BLOCKS: usize = 65536;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecodeError {
+    Truncated,
+    InvalidCookie,
+    TooManyContainers,
+    InvalidKeyOrder,
+    InvalidOffset,
+    InvalidArray,
+    InvalidRun,
+    CardinalityMismatch,
+    TrailingBytes,
+}
+
+#[total]
+fn has_offsets(n: usize, runs: bool) -> bool
+    ensures { result ≡ (not runs || leb 4 n) }
+{
+    !runs || n >= OFFSET_THRESHOLD
+}
+
+fn header_size(n: usize, runs: bool) -> usize
+    total_if { ⊤ }
+    panics_only_if { 65536 < n }
+    ensures { result ≡ cond runs (4 + (n + 7) / 8 + 4 * n + cond (ltb n 4) 0 (4 * n)) (8 + 8 * n) }
+{
+    let start = if runs { 4 + (n + 7) / 8 } else { 8 };
+    start + 4 * n + if has_offsets(n, runs) { 4 * n } else { 0 }
+}
+
+fn payload_size(store: &Store) -> usize {
+    match store {
+        Store::Array(values) => 2 * values.len(),
+        Store::Bitmap(_) => 8192,
+        Store::Runs(spans) => 2 + 4 * spans.len(),
+    }
+}
+
+fn write_payload(out: &mut Vec<u8>, store: &Store) {
+    match store {
+        Store::Array(values) => {
+            for &value in values {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        Store::Bitmap(words) => {
+            for &word in words {
+                out.extend_from_slice(&word.to_le_bytes());
+            }
+        }
+        Store::Runs(spans) => {
+            out.extend_from_slice(&(spans.len() as u16).to_le_bytes());
+            for span in spans {
+                out.extend_from_slice(&span.start.to_le_bytes());
+                out.extend_from_slice(&(span.end - span.start).to_le_bytes());
+            }
+        }
+    }
+}
+
+impl RoaringBitmap {
+    /// Size in bytes of the current representation, including the header.
+    pub fn serialized_size(&self) -> usize {
+        let mut size = header_size(self.blocks.len(), self.run_container_count() != 0);
+        for block in &self.blocks {
+            size += payload_size(block.store());
+        }
+        size
+    }
+
+    /// Encode one portable bitmap. Call run_optimize first to compress ranges.
+    pub fn serialize(&self) -> Vec<u8> {
+        let n = self.blocks.len();
+        let runs = self.run_container_count() != 0;
+        let mut out = Vec::with_capacity(self.serialized_size());
+        if runs {
+            let cookie = WITH_RUN | (((n - 1) as u32) << 16);
+            out.extend_from_slice(&cookie.to_le_bytes());
+            out.resize(4 + (n + 7) / 8, 0);
+            for i in 0..n {
+                if self.blocks[i].is_run() {
+                    out[4 + i / 8] |= 1 << (i % 8);
+                }
+            }
+        } else {
+            out.extend_from_slice(&NO_RUN.to_le_bytes());
+            out.extend_from_slice(&(n as u32).to_le_bytes());
+        }
+        for block in &self.blocks {
+            out.extend_from_slice(&block.key.to_le_bytes());
+            out.extend_from_slice(&((block.len() - 1) as u16).to_le_bytes());
+        }
+        if has_offsets(n, runs) {
+            let mut next = header_size(n, runs);
+            for block in &self.blocks {
+                // Each normalized payload is at most 8192 bytes. Even the
+                // largest possible directory therefore fits 32-bit offsets.
+                out.extend_from_slice(&(next as u32).to_le_bytes());
+                next += payload_size(block.store());
+            }
+        }
+        for block in &self.blocks {
+            write_payload(&mut out, block.store());
+        }
+        out
+    }
+
+    /// Decode exactly one portable bitmap. Extra bytes produce TrailingBytes.
+    pub fn deserialize(data: &[u8]) -> Result<Self, DecodeError> {
+        let (bitmap, consumed) = Self::deserialize_prefix(data)?;
+        if consumed != data.len() {
+            return Err(DecodeError::TrailingBytes);
+        }
+        Ok(bitmap)
+    }
+
+    /// Decode the first record and return its length in bytes. Offsets are
+    /// relative to this record and must agree with the sequential layout.
+    pub fn deserialize_prefix(data: &[u8]) -> Result<(Self, usize), DecodeError> {
+        require_bytes(data, 0, 4)?;
+        let cookie = read32(data, 0);
+        let runs = cookie & 0xffff == WITH_RUN;
+        let n = if runs {
+            (cookie >> 16) as usize + 1
+        } else if cookie == NO_RUN {
+            require_bytes(data, 4, 4)?;
+            read32(data, 4) as usize
+        } else {
+            return Err(DecodeError::InvalidCookie);
+        };
+        if n > MAX_BLOCKS {
+            return Err(DecodeError::TooManyContainers);
+        }
+        let descriptions = if runs { 4 + (n + 7) / 8 } else { 8 };
+        let offsets = descriptions + 4 * n;
+        let mut pos = header_size(n, runs);
+        require_bytes(data, 0, pos)?;
+        let mut result = Self::new();
+        let mut previous = 0;
+        for i in 0..n {
+            let key = read16(data, descriptions + 4 * i);
+            if i > 0 && key <= previous {
+                return Err(DecodeError::InvalidKeyOrder);
+            }
+            previous = key;
+            if has_offsets(n, runs) && read32(data, offsets + 4 * i) as usize != pos {
+                return Err(DecodeError::InvalidOffset);
+            }
+            let count = read16(data, descriptions + 4 * i + 2) as usize + 1;
+            let run = runs && (data[4 + i / 8] & (1 << (i % 8))) != 0;
+            let store = read_payload(data, &mut pos, count, run)?;
+            let block = Container::from_store(key, store);
+            if block.len() != count {
+                return Err(DecodeError::CardinalityMismatch);
+            }
+            result.push(block);
+        }
+        Ok((result, pos))
+    }
+}
+
+fn require_bytes(data: &[u8], pos: usize, size: usize) -> Result<(), DecodeError> {
+    if pos > data.len() || size > data.len() - pos {
+        Err(DecodeError::Truncated)
+    } else {
+        Ok(())
+    }
+}
+
+ghost { from native.List use get_or };
+ghost { from Rattle.core.specs.Numbers.Bits use of_little_endian };
+
+fn read16(data: &[u8], i: usize) -> u16
+    total_if { ⊤ }
+    panics_only_if { length data.now < i + 2 }
+    ensures { result ≡ of_little_endian [ get_or data.now i 0, get_or data.now (i + 1) 0 ] }
+{
+    u16::from_le_bytes([data[i], data[i + 1]])
+}
+
+fn read32(data: &[u8], i: usize) -> u32
+    total_if { ⊤ }
+    panics_only_if { length data.now < i + 4 }
+    ensures { result ≡ of_little_endian [ get_or data.now i 0, get_or data.now (i + 1) 0, get_or data.now (i + 2) 0, get_or data.now (i + 3) 0 ] }
+{
+    u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]])
+}
+
+// Check the complete payload length before allocating a container. Record
+// counts are bounded by u16 and the key count is bounded by MAX_BLOCKS.
+fn read_payload(data: &[u8], pos: &mut usize, count: usize, run: bool) -> Result<Store, DecodeError> {
+    if run {
+        require_bytes(data, *pos, 2)?;
+        let n = read16(data, *pos) as usize;
+        *pos += 2;
+        if n == 0 || n > count {
+            return Err(DecodeError::InvalidRun);
+        }
+        require_bytes(data, *pos, 4 * n)?;
+        let mut spans: Vec<Run> = Vec::with_capacity(n);
+        for _ in 0..n {
+            let start = read16(data, *pos);
+            let len_minus_one = read16(data, *pos + 2);
+            *pos += 4;
+            let end = start.checked_add(len_minus_one).ok_or(DecodeError::InvalidRun)?;
+            if let Some(prev) = spans.last_mut() {
+                if start <= prev.end {
+                    return Err(DecodeError::InvalidRun);
+                }
+                // Adjacent non-overlapping pairs denote one maximal run.
+                if start as u32 == prev.end as u32 + 1 {
+                    prev.end = end;
+                    continue;
+                }
+            }
+            spans.push(Run { start, end });
+        }
+        Ok(Store::Runs(spans))
+    } else if count <= ARRAY_LIMIT {
+        require_bytes(data, *pos, 2 * count)?;
+        let mut values = Vec::with_capacity(count);
+        for i in 0..count {
+            let x = read16(data, *pos);
+            *pos += 2;
+            if i > 0 && x <= values[i - 1] {
+                return Err(DecodeError::InvalidArray);
+            }
+            values.push(x);
+        }
+        Ok(Store::Array(values))
+    } else {
+        require_bytes(data, *pos, 8192)?;
+        let mut words = Vec::with_capacity(1024);
+        for _ in 0..1024 {
+            let lo = read32(data, *pos) as u64;
+            let hi = read32(data, *pos + 4) as u64;
+            words.push(lo | (hi << 32));
+            *pos += 8;
+        }
+        Ok(Store::Bitmap(words))
+    }
+}

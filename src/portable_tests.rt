@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Native checks for the wire format, the run representation and their boundaries.
+use crate::bitmap::{DecodeError, RoaringBitmap};
+
+fn rejected(data: &[u8], expected: DecodeError) {
+    match RoaringBitmap::deserialize(data) {
+        Err(error) => assert_eq!(error, expected),
+        Ok(_) => panic!("unexpected portable record"),
+    }
+}
+
+fn round_trip(set: &RoaringBitmap) {
+    let bytes = set.serialize();
+    assert_eq!(bytes.len(), set.serialized_size());
+    let decoded = RoaringBitmap::deserialize(&bytes).unwrap();
+    assert_eq!(decoded.len(), set.len());
+    assert_eq!(decoded.to_vec(), set.to_vec());
+    assert_eq!(decoded.serialize(), bytes);
+}
+
+fn format_example() {
+    // The 25-byte worked example from RoaringFormatSpec. The headers have
+    // no offsets because there is a run flag and only two containers.
+    let example = [
+        59u8, 48, 1, 0, 2, 0, 0, 2, 0, 2, 0, 99, 0, 5, 0, 10, 0, 232, 3, 1, 0, 0, 0, 99, 0,
+    ];
+    let mut set = RoaringBitmap::new();
+    assert_eq!(set.serialize(), vec![58u8, 48, 0, 0, 0, 0, 0, 0]);
+    round_trip(&set);
+    for &v in &[5u32, 10, 1000] {
+        set.insert(v);
+    }
+    for i in 0u32..100 {
+        set.insert(131072 + i);
+    }
+    round_trip(&set);
+    assert!(set.run_optimize());
+    assert!(!set.run_optimize());
+    assert_eq!(set.run_container_count(), 1);
+    assert_eq!(set.container_counts(), (1, 0));
+    assert_eq!(set.serialize().as_slice(), example.as_slice());
+    round_trip(&set);
+    for n in 0..example.len() {
+        rejected(&example[..n], DecodeError::Truncated);
+    }
+    let mut joined = set.serialize();
+    joined.extend_from_slice(&example);
+    rejected(&joined, DecodeError::TrailingBytes);
+    let (first, size) = RoaringBitmap::deserialize_prefix(&joined).unwrap();
+    assert_eq!(size, example.len());
+    assert_eq!(first.to_vec(), set.to_vec());
+    let second = RoaringBitmap::deserialize(&joined[size..]).unwrap();
+    assert_eq!(second.to_vec(), set.to_vec());
+    assert!(set.remove_run_compression());
+    assert!(!set.remove_run_compression());
+    assert_eq!(set.container_counts(), (2, 0));
+    assert_eq!(set.to_vec(), second.to_vec());
+    assert_eq!(set.serialize()[0], 58);
+
+    // The run-aware cookie is legal even with no run flags.
+    let alternative = [59u8, 48, 0, 0, 0, 42, 0, 0, 0, 5, 0];
+    let one = RoaringBitmap::deserialize(&alternative).unwrap();
+    assert_eq!(one.to_vec(), vec![0x002a_0005u32]);
+    round_trip(&one);
+}
+
+fn invalid_records() {
+    use crate::bitmap::DecodeError::*;
+    rejected(&[0, 0, 0, 0], InvalidCookie);
+    rejected(&[58, 48, 0, 0, 1, 0, 1, 0], TooManyContainers);
+    let mut set = RoaringBitmap::new();
+    for &x in &[0u32, 3, 65536, 65537] {
+        set.insert(x);
+    }
+    let bytes = set.serialize();
+    let mut invalid = bytes.clone();
+    invalid[12] = 0;
+    rejected(&invalid, InvalidKeyOrder);
+    invalid = bytes.clone();
+    invalid[20] += 1;
+    rejected(&invalid, InvalidOffset);
+    invalid = bytes.clone();
+    invalid[26] = 0;
+    rejected(&invalid, InvalidArray);
+
+    let mut dense = RoaringBitmap::new();
+    for x in 0u32..4097 {
+        dense.insert(x * 2);
+    }
+    let mut data = dense.serialize();
+    rejected(&data[..data.len() - 1], Truncated);
+    data[16] ^= 1;
+    rejected(&data, CardinalityMismatch);
+
+    // No spans, interval past 65535, overlap and wrong cardinality.
+    rejected(&[59, 48, 0, 0, 1, 0, 0, 0, 0, 0, 0], InvalidRun);
+    rejected(
+        &[59, 48, 0, 0, 1, 0, 0, 1, 0, 1, 0, 255, 255, 1, 0],
+        InvalidRun,
+    );
+    rejected(
+        &[59, 48, 0, 0, 1, 0, 0, 2, 0, 2, 0, 1, 0, 1, 0, 2, 0, 0, 0],
+        InvalidRun,
+    );
+    rejected(
+        &[59, 48, 0, 0, 1, 0, 0, 7, 0, 1, 0, 1, 0, 5, 0],
+        CardinalityMismatch,
+    );
+}
+
+fn noncanonical_runs() {
+    // Adjacent spans are one run after decoding.
+    let adjacent = [59u8, 48, 0, 0, 1, 0, 0, 9, 0, 2, 0, 0, 0, 4, 0, 5, 0, 4, 0];
+    let set = RoaringBitmap::deserialize(&adjacent).unwrap();
+    assert_eq!(set.len(), 10);
+    assert_eq!(set.serialized_size(), 15);
+    assert!(set.contains(9));
+    round_trip(&set);
+
+    // Writers should use at most 2047 runs, but readers must also handle
+    // longer valid encodings. This one is every other low in a full block.
+    let mut encoded = vec![59u8, 48, 0, 0, 1, 0, 0, 255, 127, 0, 128];
+    for k in 0u16..32768 {
+        encoded.extend_from_slice(&(k * 2).to_le_bytes());
+        encoded.extend_from_slice(&0u16.to_le_bytes());
+    }
+    let large = RoaringBitmap::deserialize(&encoded).unwrap();
+    assert_eq!(large.len(), 32768);
+    assert_eq!(large.container_counts(), (0, 1));
+    assert_eq!(large.run_container_count(), 0);
+    assert!(large.contains(65534));
+    assert!(!large.contains(65535));
+    round_trip(&large);
+}
+
+fn edit_runs() {
+    let mut set = RoaringBitmap::new();
+    for i in 0u32..65536 {
+        set.insert(0xffff_0000 + i);
+    }
+    assert_eq!(set.serialized_size(), 8208);
+    assert!(set.run_optimize());
+    assert_eq!(set.serialized_size(), 15);
+    assert_eq!(set.container_counts(), (0, 0));
+    for &x in &[0xffff_0000u32, u32::MAX, 0xffff_8000] {
+        assert!(set.remove(x));
+        assert!(!set.remove(x));
+        assert!(!set.contains(x));
+    }
+    assert_eq!(set.serialized_size(), 19);
+    round_trip(&set);
+    for &x in &[0xffff_8000u32, 0xffff_0000, u32::MAX] {
+        assert!(set.insert(x));
+        assert!(!set.insert(x));
+    }
+    assert_eq!(set.serialized_size(), 15);
+    assert_eq!(set.len(), 65536);
+
+    assert!(set.remove_run_compression());
+    assert_eq!(set.container_counts(), (0, 1));
+    assert_eq!(set.serialized_size(), 8208);
+    round_trip(&set);
+
+    let mut tiny = RoaringBitmap::new();
+    for i in 0u32..3 {
+        tiny.insert(i);
+    }
+    assert!(!tiny.run_optimize());
+    tiny.insert(3);
+    assert!(tiny.run_optimize());
+    assert!(tiny.remove(2));
+    assert_eq!(tiny.container_counts(), (1, 0));
+    assert_eq!(tiny.run_container_count(), 0);
+    assert_eq!(tiny.to_vec(), vec![0u32, 1, 3]);
+}
+
+// 65,536 run containers, each covering every low. Construct this via the
+// portable representation so the test never allocates four billion u32s.
+fn full_domain() {
+    let mut bytes = vec![59u8, 48, 255, 255];
+    bytes.resize(4 + 8192, 255);
+    for key in 0u32..65536 {
+        bytes.extend_from_slice(&(key as u16).to_le_bytes());
+        bytes.extend_from_slice(&u16::MAX.to_le_bytes());
+    }
+    let first = 4 + 8192 + 8 * 65536;
+    for key in 0u32..65536 {
+        bytes.extend_from_slice(&(first + key * 6).to_le_bytes());
+    }
+    for _ in 0..65536 {
+        bytes.extend_from_slice(&[1, 0, 0, 0, 255, 255]);
+    }
+    let set = RoaringBitmap::deserialize(&bytes).unwrap();
+    assert_eq!(set.len(), 1u64 << 32);
+    assert_eq!(set.run_container_count(), 65536);
+    assert!(set.contains(0) && set.contains(65536) && set.contains(u32::MAX));
+    assert_eq!(set.serialize(), bytes);
+}
+
+pub fn check() {
+    format_example();
+    invalid_records();
+    noncanonical_runs();
+    edit_runs();
+    full_domain();
+}

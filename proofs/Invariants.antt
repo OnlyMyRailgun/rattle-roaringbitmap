@@ -3,11 +3,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.rattle_roaringbitmap.crate.given use word-pack-given, word-append_word-given, word-unpack-given, container-dense-combine-given
-from Rattle.rattle_roaringbitmap.specs use member, in_array, ordered, apply_bit
+from Rattle.rattle_roaringbitmap.crate.given use
+    word-pack-given, word-append_word-given, word-unpack-given, container-dense-combine-given,
+    container-runs-add_interval-given, container-runs-to_words-given
+from Rattle.rattle_roaringbitmap.specs use member, in_array, ordered, apply_bit, in_runs
 from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌*◌, ◌+◌, ◌<◌
 from native.Bits use test_bit
-from native.Bool use eqb, ltb
+from native.Bool use eqb, ltb, leb
 from native.List use length, get_or
 from std.Bool use true, ◌||◌, ◌&&◌
 from std.Path use ◌≡◌
@@ -43,4 +45,19 @@ abbrev pub container-dense-combine {𝓁} : container-dense-combine-given {𝓁,
 container-dense-combine = record {
   loop-block = λ now. (length now.words ≡ 1024) × ((j i : ℕ) → j < now.block * 4 → i < 64 →
       test_bit (get_or now.words j 0) i ≡ apply_bit now.op (test_bit (get_or now.a.now j 0) i) (test_bit (get_or now.b.now j 0) i));
+}
+
+-- Only words strictly before i have received their interval mask.
+abbrev pub container-runs-add_interval {𝓁} : container-runs-add_interval-given {𝓁, _}
+container-runs-add_interval = record {
+  loop-i = λ now. (length now.words.old ≡ 1024) × ((x : ℕ) →
+      member (λ i. get_or now.words.old i 0) x ≡ (member (λ i. get_or now.args.words.old i 0) x ||
+        (ltb (x / 64) now.i && leb now.start x && leb x now.end)));
+}
+
+-- Written bits together with all remaining intervals cover exactly the input.
+abbrev pub container-runs-to_words {𝓁} : container-runs-to_words-given {𝓁, _}
+container-runs-to_words = record {
+  loop-r = λ now. (length now.words ≡ 1024) × ((x : ℕ) →
+      (member (λ i. get_or now.words i 0) x || in_runs now.r-iterator x) ≡ in_runs now.runs.now x);
 }

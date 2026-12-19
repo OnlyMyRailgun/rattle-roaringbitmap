@@ -1,0 +1,123 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+
+-- Apply the zero-one principle at an arbitrary threshold. Above t, min
+-- is conjunction and max is disjunction. Shuffles only move these bits.
+from RattleGenerated.Prelude use ThisTarget
+mod Merge ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌<◌, ◌-◌
+from Rattle.rattle_roaringbitmap.crate.needs use container-sparse-merge8-returns-goal
+from Rattle.rattle_roaringbitmap.specs use stripe
+from Rattle.core.specs.Numbers.Simd use Picks, in_turn
+from native.Bool use all_below, of_all_below, eq_of_all_below, leb, ltb
+from native.List use
+    ext_get_or, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-map,
+    get_or-map_of_lt, length, lengths
+from std.Bool use Bool, true, false, beq, ◌&&◌, ◌||◌
+from std.List use List, map, zip_with, map-append, [], ◌∷◌, ◌++◌
+from std.Path use refl, ap, sym, ◌≡◌, ◌∙◌
+
+abbrev cmp : List Bool → List Bool → List Bool
+cmp a b = zip_with ◌&&◌ a b ++ zip_with ◌||◌ a b
+
+abbrev pick : List Bool → List ℕ → List Bool
+pick bits indices = map (λ i. get_or bits i false) indices
+
+-- A sorted input of eight values has nine possible Boolean profiles.
+-- Evaluate the network on the 81 pairs and check each output position.
+abbrev run : ℕ → ℕ → List Bool
+run n m =
+    let step1 = cmp (stripe n) (pick (stripe m) [ 7, 6, 5, 4, 3, 2, 1, 0 ]) in
+    let step2 = cmp (pick step1 [ 0, 1, 2, 3, 8, 9, 10, 11 ]) (pick step1 [ 4, 5, 6, 7, 12, 13, 14, 15 ]) in
+    let step3 = cmp (pick step2 [ 0, 1, 8, 9, 4, 5, 12, 13 ]) (pick step2 [ 2, 3, 10, 11, 6, 7, 14, 15 ]) in
+    let step4 = cmp (pick step3 [ 0, 8, 2, 10, 4, 12, 6, 14 ]) (pick step3 [ 1, 9, 3, 11, 5, 13, 7, 15 ]) in
+    pick step4 [ 0, 8, 1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15 ]
+
+same_bool : (x y : Bool) → beq x y ≡ true → x ≡ y
+same_bool x y h = grind_qf
+
+works : (n m j : ℕ) → n < 9 → m < 9 → j < 16 → get_or (run n m) j false ≡ leb (n + m) j
+unfolding zip_with
+works n m j hn hm hj =
+    let test = λ (x y i : ℕ). beq (get_or (run x y) i false) (leb (x + y) i) in
+    let first = of_all_below 9 (λ x. all_below 9 (λ y. all_below 16 (test x y))) refl n hn in
+    let second = of_all_below 9 (λ y. all_below 16 (test n y)) first m hm in
+    same_bool _ _ (of_all_below 16 (test n m) second j hj)
+
+-- Connect the finite Boolean calculation to the integer instructions.
+mins : (t : ℕ) (a b : List ℕ) →
+    map (ltb t) (zip_with min a b) ≡ zip_with ◌&&◌ (map (ltb t) a) (map (ltb t) b)
+unfolding zip_with
+mins t [] b = refl
+mins t (_ ∷ xs) [] = refl
+mins t (x ∷ xs) (y ∷ ys) = grind_qf (mins t xs ys)
+
+maxs : (t : ℕ) (a b : List ℕ) →
+    map (ltb t) (zip_with max a b) ≡ zip_with ◌||◌ (map (ltb t) a) (map (ltb t) b)
+unfolding zip_with
+maxs t [] b = refl
+maxs t (_ ∷ xs) [] = refl
+maxs t (x ∷ xs) (y ∷ ys) = grind_qf (maxs t xs ys)
+
+step : (t : ℕ) {a b x y : List ℕ} {left right : List Bool} →
+    x ≡ zip_with min a b → y ≡ zip_with max a b →
+    map (ltb t) a ≡ left → map (ltb t) b ≡ right →
+    map (ltb t) (x ++ y) ≡ cmp left right
+step t {a} {b} {x} {y} lo hi l r =
+    rw (map-append (ltb t) x y, lo, hi, mins t a b, maxs t a b, l, r)
+
+shuffle : (t : ℕ) (indices : List ℕ) {input out : List ℕ} {bits : List Bool} →
+    map (ltb t) input ≡ bits → out ≡ map (λ i. get_or input i 0) indices →
+    map (ltb t) out ≡ pick bits indices
+shuffle t [] h is = rw is
+shuffle t (i ∷ rest) {input} h is =
+    let zero : ltb t 0 ≡ false = grind_qf in
+    let tail = shuffle t rest {input = input} {out = map (λ j. get_or input j 0) rest} h refl in
+    rw is (grind_qf (get_or-map input 0 i (ltb t)))
+
+
+picked : {src out : List ℕ} (indices : List ℕ) (f : ℕ → ℕ) →
+    length out ≡ 8 → length indices ≡ 8 → Picks 8 out src f →
+    ((i : ℕ) → i < 8 → get_or indices i 0 ≡ f i) →
+    out ≡ map (λ i. get_or src i 0) indices
+picked {src} {out} indices f len eight p same =
+    ext_get_or 0 _ _ (omega lengths) λ i hi.
+      rw (get_or-map_of_lt indices 0 0 i (λ j. get_or src j 0) omega, same i omega)
+        (grind_qf (p i omega, get_elem?-eq-get_or out 0 hi,
+          get_elem?-eq-get_or src 0 {n = f i}, get_elem?-eq-none src {n = f i}))
+
+last_step : (t : ℕ) {x y a b : List ℕ} {bits : List Bool} →
+    length a ≡ 8 → length b ≡ 8 →
+    Picks 8 a (x ++ y) (in_turn 8) → Picks 8 b (x ++ y) (λ i. in_turn 8 (8 + i)) →
+    map (ltb t) (x ++ y) ≡ bits →
+    map (ltb t) (a ++ b) ≡ pick bits [ 0, 8, 1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15 ]
+last_step t {x} {y} {a} {b} {bits} p q low high step4 =
+    let lo : List ℕ = [ 0, 8, 1, 9, 2, 10, 3, 11 ] in
+    let hi : List ℕ = [ 4, 12, 5, 13, 6, 14, 7, 15 ] in
+    let p1 = picked lo (in_turn 8) p refl low (eq_of_all_below 8 (λ i. get_or lo i 0) (in_turn 8) refl) in
+    let p2 = picked hi (λ i. in_turn 8 (8 + i)) q refl high
+      (eq_of_all_below 8 (λ i. get_or hi i 0) (λ i. in_turn 8 (8 + i)) refl) in
+    rw (map-append (ltb t) a b, shuffle t lo step4 p1, shuffle t hi step4 p2)
+
+pub container-sparse-merge8-returns {𝓁} : container-sparse-merge8-returns-goal {𝓁}
+container-sparse-merge8-returns k t n m hn hm a b j h =
+    let rev : List ℕ = [ 7, 6, 5, 4, 3, 2, 1, 0 ] in
+    let rev_ok = picked {src = k.args.b} rev (λ i. 7 - i)
+      k.reverse-rev.range-length refl k.reverse-rev.ensures.value
+      (eq_of_all_below 8 (λ i. get_or rev i 0) (λ i. 7 - i) refl) in
+    let p = step t k.simd_min-x.ensures.value k.simd_max-y.ensures.value a (shuffle t rev b rev_ok) in
+    let q = step t k.simd_min-x-2.ensures.value k.simd_max-y-2.ensures.value
+      (shuffle t [ 0, 1, 2, 3, 8, 9, 10, 11 ] p k.l.is)
+      (shuffle t [ 4, 5, 6, 7, 12, 13, 14, 15 ] p k.h.is) in
+    let r = step t k.simd_min-x-3.ensures.value k.simd_max-y-3.ensures.value
+      (shuffle t [ 0, 1, 8, 9, 4, 5, 12, 13 ] q k.l-2.is)
+      (shuffle t [ 2, 3, 10, 11, 6, 7, 14, 15 ] q k.h-2.is) in
+    let s = step t k.simd_min.ensures.value k.simd_max.ensures.value
+      (shuffle t [ 0, 8, 2, 10, 4, 12, 6, 14 ] r k.l-3.is)
+      (shuffle t [ 1, 9, 3, 11, 5, 13, 7, 15 ] r k.h-3.is) in
+    let done : map (ltb t) (k.interleave.result.0 ++ k.interleave.result.1) ≡ run n m =
+      last_step t {x = k.simd_min.result} {y = k.simd_max.result}
+        k.interleave.range-field-0-length k.interleave.range-field-1-length
+        k.interleave.ensures.low k.interleave.ensures.high s in
+    sym (get_or-map_of_lt (k.interleave.result.0 ++ k.interleave.result.1)
+      0 false j (ltb t) (omega lengths))
+      ∙ ap (λ xs. get_or xs j false) done ∙ works n m j hn hm h
