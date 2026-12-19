@@ -1,0 +1,104 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="378" viewBox="0 0 960 378" role="img" aria-labelledby="title description">
+  <title id="title">Roaring container transitions for bucket 42</title>
+  <desc id="description">The high 16 bits of 0x002A0005 select bucket 42. The low 16 bits select member 5. Inserting member 3 changes this bucket from a sorted array of 4,096 values to a bitmap with 4,097 set bits. Removing 3 reverses the change. The highlighted array entry 5 and bit 5 represent the same member.</desc>
+  <defs>
+    <linearGradient id="ink" x2="1" y2="1">
+      <stop stop-color="#10282c"/>
+      <stop offset=".52" stop-color="#0a191e"/>
+      <stop offset="1" stop-color="#0b1f26"/>
+    </linearGradient>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r="1" fill="#9acabf" opacity=".095"/>
+    </pattern>
+    <style>
+      text { font-family: 'Inter', 'Segoe UI', 'DejaVu Sans', sans-serif; fill: #eff7f6; }
+      .mono { font-family: 'SFMono-Regular', Consolas, 'DejaVu Sans Mono', monospace; font-weight: 700; }
+      .kicker { font-size: 16px; font-weight: 600; letter-spacing: 2px; }
+      .key { fill: #72ebc8; }
+      .member { fill: #ffc572; }
+      .soft { fill: #acc1c5; }
+      .dark { fill: #092027; }
+      .panel { fill: #10262d; stroke: #28464e; }
+    </style>
+  </defs>
+
+  <rect width="960" height="378" rx="20" fill="url(#ink)"/>
+  <rect width="960" height="378" rx="20" fill="url(#dots)"/>
+
+  <!-- One 32-bit integer, two 16-bit coordinates. -->
+  <g class="kicker">
+    <text x="48" y="37" class="soft">32-BIT VALUE</text>
+    <text x="395" y="37" class="key">HIGH 16</text>
+    <text x="683" y="37" class="member">LOW 16</text>
+  </g>
+  <text x="46" y="81" class="mono" font-size="36"><tspan class="soft">0x</tspan><tspan class="key">002A</tspan><tspan class="member">0005</tspan></text>
+  <path d="M317 68h45m-10-10 10 10-10 10" fill="none" stroke="#799499" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <g font-size="33" font-weight="600">
+    <text x="393" y="81">Bucket <tspan class="key">42</tspan></text>
+    <text x="681" y="81">Member <tspan class="member">5</tspan></text>
+  </g>
+  <path d="M632 30v52" stroke="#32474c" stroke-width="2"/>
+
+  <!-- At 4,096 entries either payload occupies exactly 8 KiB. -->
+  <rect x="26" y="111" width="336" height="204" rx="16" class="panel"/>
+  <rect x="598" y="111" width="336" height="204" rx="16" class="panel"/>
+  <g text-anchor="middle">
+    <g font-size="22" font-weight="500">
+      <text x="194" y="148">Sorted u16 array</text>
+      <text x="766" y="148">1,024 × u64 bitmap</text>
+    </g>
+    <g font-size="36" font-weight="700">
+      <text x="194" y="196">4,096<tspan class="soft" dx="9" font-weight="400" font-size="20">members</tspan></text>
+      <text x="766" y="196">4,097<tspan class="soft" dx="9" font-weight="400" font-size="20">members</tspan></text>
+    </g>
+
+    <!-- Sorted low values. All entries hidden by the ellipsis are above 7. -->
+    <rect x="49" y="245" width="290" height="47" rx="9" fill="#1e3b43" stroke="#36545b"/>
+    <path d="M107 245v47m174-47v47" stroke="#476068"/>
+    <rect x="165" y="245" width="58" height="47" rx="6" fill="#ffc572"/>
+    <g font-size="25">
+      <text class="mono" x="78" y="277">0</text>
+      <text class="mono" x="136" y="277">2</text>
+      <text class="mono dark" x="194" y="277">5</text>
+      <text class="mono" x="252" y="277">7</text>
+      <text class="mono soft" x="310" y="277">…</text>
+    </g>
+
+    <!-- Bitmap preview, shown in ascending bit-index order. -->
+    <g font-size="17">
+      <text x="640" y="235" class="soft">0</text>
+      <text x="676" y="235" class="soft">1</text>
+      <text x="712" y="235" class="soft">2</text>
+      <text x="748" y="235" class="key">3</text>
+      <text x="784" y="235" class="soft">4</text>
+      <text x="820" y="235" class="member">5</text>
+      <text x="856" y="235" class="soft">6</text>
+      <text x="892" y="235" class="soft">7</text>
+    </g>
+    <rect x="622" y="245" width="288" height="47" rx="9" fill="#1e3b43" stroke="#36545b"/>
+    <path d="M658 245v47m36-47v47m180-47v47" stroke="#476068"/>
+    <rect x="730" y="245" width="36" height="47" rx="6" fill="#72ebc8"/>
+    <rect x="802" y="245" width="36" height="47" rx="6" fill="#ffc572"/>
+    <g font-size="25">
+      <text class="mono" x="640" y="277">1</text>
+      <text class="mono soft" x="676" y="277">0</text>
+      <text class="mono" x="712" y="277">1</text>
+      <text class="mono dark" x="748" y="277">1</text>
+      <text class="mono soft" x="784" y="277">0</text>
+      <text class="mono dark" x="820" y="277">1</text>
+      <text class="mono soft" x="856" y="277">0</text>
+      <text class="mono" x="892" y="277">1</text>
+    </g>
+
+    <!-- The operation changes just one member in bucket 42. -->
+    <g font-size="22" font-weight="600">
+      <text class="key" x="480" y="164">Insert 3</text>
+      <text class="key" x="480" y="274">Remove 3</text>
+    </g>
+    <path d="M388 187h184m-11-11 11 11-11 11M572 233H388m11-11-11 11 11 11" stroke="#72ebc8" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <path d="M194 292v38q0 13 13 13h165m448-51v38q0 13-13 13H588" fill="none" stroke="#ffc572" stroke-width="2"/>
+    <text x="480" y="350" font-size="20" font-weight="600" class="member">5 stays present</text>
+  </g>
+</svg>

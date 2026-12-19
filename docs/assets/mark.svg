@@ -1,0 +1,43 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">Bitmap letter R</title>
+  <defs>
+    <linearGradient id="ink" x2="1" y2="1">
+      <stop stop-color="#10282c"/>
+      <stop offset="1" stop-color="#08171e"/>
+    </linearGradient>
+    <pattern id="zeros" width="28" height="28" patternUnits="userSpaceOnUse" x="2" y="2">
+      <circle cx="14" cy="14" r="4" fill="#34535a"/>
+    </pattern>
+    <rect id="bit" width="24" height="24" rx="6"/>
+    <g id="pair">
+      <use xlink:href="#bit"/>
+      <use xlink:href="#bit" x="28"/>
+    </g>
+    <g id="bar">
+      <use xlink:href="#pair"/>
+      <use xlink:href="#pair" x="56"/>
+      <use xlink:href="#bit" x="112"/>
+    </g>
+  </defs>
+
+  <rect width="256" height="256" rx="52" fill="url(#ink)"/>
+  <rect x="32" y="32" width="192" height="192" fill="url(#zeros)"/>
+  <g transform="translate(32 32)" fill="#72ebc8">
+    <use xlink:href="#bar"/>
+    <use xlink:href="#pair" y="28"/>
+    <use xlink:href="#pair" x="112" y="28"/>
+    <use xlink:href="#pair" y="56"/>
+    <use xlink:href="#pair" x="112" y="56"/>
+    <use xlink:href="#bar" y="84"/>
+    <use xlink:href="#pair" y="112"/>
+    <use xlink:href="#pair" y="140"/>
+    <use xlink:href="#pair" y="168"/>
+    <g fill="#ffc572">
+      <use xlink:href="#pair" x="84" y="112"/>
+      <use xlink:href="#pair" x="112" y="140"/>
+      <use xlink:href="#pair" x="140" y="168"/>
+    </g>
+  </g>
+</svg>
