@@ -1,0 +1,75 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Dense ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Numbers.Simd use get_or-zip_with
+from Rattle.rattle_roaringbitmap.crate.needs use
+    container-dense-union4-returns-goal, container-dense-intersection4-returns-goal,
+    container-dense-difference4-returns-goal, container-dense-combine-loop-block-preserved-goal,
+    container-dense-combine-returns-clause-membership-goal
+from Rattle.rattle_roaringbitmap.specs use apply_bit, member
+from Rattle.rattle_roaringbitmap.types use container-Op as Operation
+from native.Bits use bit_not_of_lt, test_bit, test_bit-bit_or, test_bit-bit_and, test_bit-bit_not
+from native.Decide use dec_lt
+from native.List use drop, elements, get_or, get_or-map_same, length, lengths, take
+from std.List use List, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ◌≡◌
+
+pub container-dense-union4-returns {𝓁} : container-dense-union4-returns-goal {𝓁}
+container-dense-union4-returns k j i h =
+    rw (k.bitor.ensures.value, get_or-zip_with bit_or k.args.a k.args.b j 0 0 0 omega omega,
+        test_bit-bit_or)
+
+pub container-dense-intersection4-returns {𝓁} : container-dense-intersection4-returns-goal {𝓁}
+container-dense-intersection4-returns k j i h =
+    rw (k.bitand.ensures.value, get_or-zip_with bit_and k.args.a k.args.b j 0 0 0 omega omega,
+        test_bit-bit_and)
+
+pub container-dense-difference4-returns {𝓁} : container-dense-difference4-returns-goal {𝓁}
+container-dense-difference4-returns k j i h below =
+    rw (k.bitand.ensures.value, get_or-zip_with bit_and k.args.a k.not.result j 0 0 0 omega omega,
+        test_bit-bit_and, k.not.ensures.value, get_or-map_same k.args.b 0 j (λ n. 2 ^ 64 - 1 - n) omega,
+        ← bit_not_of_lt 64 (get_or k.args.b j 0) (k.ranges.b-lanes j h),
+        test_bit-bit_not) grind_qf
+
+abbrev Prefix : Operation → List ℕ → List ℕ → List ℕ → ℕ → Type 0
+Prefix op a b out stop = (j i : ℕ) → j < stop → i < 64 →
+    test_bit (get_or out j 0) i ≡ apply_bit op (test_bit (get_or a j 0) i) (test_bit (get_or b j 0) i)
+
+-- A store at start preserves earlier lanes and extends the verified
+-- prefix through the four words just computed by the SIMD kernel.
+next_four : (op : Operation) (a b out lanes : List ℕ) (start : ℕ)
+    → start + 4 ≤ length out → length lanes ≡ 4
+    → Prefix op a b out start
+    → Prefix op (take 4 (drop start a)) (take 4 (drop start b)) lanes 4
+    → Prefix op a b (take start out ++ lanes ++ drop (start + 4) out) (start + 4)
+next_four op a b out lanes start fits size prev chunk j i bounded bit =
+    elim (dec_lt j start) [
+      | yes h ↦ grind (lengths, elements, prev j i h bit)
+      | no h ↦ grind (lengths, elements, chunk (j - start) i omega bit)
+    ]
+
+pub container-dense-combine-loop-block-preserved {𝓁} : container-dense-combine-loop-block-preserved-goal {𝓁}
+container-dense-combine-loop-block-preserved k =
+    let lanes = k.to_array-lanes.result in
+    let offset = k.i.result in
+    let left = k.args.a.now in
+    let right = k.args.b.now in
+    let chunk : Prefix k.args.op (take 4 (drop offset left)) (take 4 (drop offset right)) lanes 4 =
+      λ j i h bit. elim k.match-op.branch [
+        | inl way ↦ grind_qf (way.union4.ensures.value j i h)
+        | inr (inl way) ↦ grind_qf (way.intersection4.ensures.value j i h)
+        | inr (inr way) ↦ grind_qf (way.difference4.ensures.value j i h bit)
+      ] in
+    let advanced = next_four k.args.op left right k.loop-block.words lanes offset
+      omega k.to_array-lanes.range-length (λ j i h bit. k.loop-block.invariant.1 j i omega bit) chunk in
+    (grind_qf, λ j i h bit. grind_qf (k.chunk_at_mut.ensures.after grind_qf, advanced j i omega bit))
+
+pub container-dense-combine-returns-clause-membership {𝓁} :
+    container-dense-combine-returns-clause-membership-goal {𝓁}
+unfolding member
+container-dense-combine-returns-clause-membership k x h =
+    k.loop-block.invariant.1 (x / 64) (x % 64) omega omega

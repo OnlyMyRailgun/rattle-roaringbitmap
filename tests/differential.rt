@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Replay the BTreeSet oracle from differential.rs in one native process.
+#![dialect(Rust)]
+
+mod bitmap;
+mod container;
+mod word;
+
+use bitmap::RoaringBitmap;
+
+struct Cases {
+    data: Vec<u8>,
+    pos: usize,
+}
+
+impl Cases {
+    fn read(&mut self) -> u32 {
+        let i = self.pos;
+        self.pos += 4;
+        let d = &self.data;
+        u32::from_le_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]])
+    }
+
+    fn check(&mut self, bits: &RoaringBitmap) {
+        let n = self.read() as usize;
+        let arrays = self.read() as usize;
+        let dense = self.read() as usize;
+        assert_eq!(bits.len(), n as u64);
+        assert_eq!(bits.is_empty(), n == 0);
+        assert_eq!(bits.container_counts(), (arrays, dense));
+        let values = bits.to_vec();
+        assert_eq!(values.len(), n);
+        for i in 0..n {
+            let x = self.read();
+            assert_eq!(values[i], x);
+            assert!(bits.contains(x));
+            assert!(i == 0 || values[i - 1] < x);
+        }
+    }
+}
+
+#[unconfined]
+fn main() {
+    let path = std::env::args().nth(1).unwrap();
+    let mut cases = Cases { data: std::fs::read(&path).unwrap(), pos: 0 };
+    let mut sets = Vec::new();
+    for _ in 0..cases.read() {
+        sets.push(RoaringBitmap::new());
+    }
+    let records = cases.read();
+    assert!(records > 0);
+    for step in 0..records {
+        let op = cases.read();
+        let id = cases.read() as usize;
+        match op {
+            0 | 1 | 2 => {
+                let x = cases.read();
+                let expected = cases.read() != 0;
+                let bits = &mut sets[id];
+                let result = match op {
+                    0 => bits.insert(x),
+                    1 => bits.remove(x),
+                    _ => bits.contains(x),
+                };
+                assert_eq!(result, expected, "record {}", step);
+                assert_eq!(bits.contains(x), op == 0 || (op == 2 && expected));
+                assert_eq!(bits.len(), cases.read() as u64);
+            }
+            3 => cases.check(&sets[id]),
+            4 => {
+                let a = &sets[id];
+                let b = &sets[cases.read() as usize];
+                cases.check(&a.union(b));
+                cases.check(&a.intersection(b));
+                cases.check(&a.difference(b));
+            }
+            _ => panic!("invalid oracle record"),
+        }
+    }
+    assert_eq!(cases.pos, cases.data.len());
+    println!("BTreeSet differential checks passed ({} records)", records);
+}

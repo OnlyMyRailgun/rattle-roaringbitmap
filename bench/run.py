@@ -80,7 +80,11 @@ def measure(driver, path, factor, oracle, timer):
     return result, int(rss.read_text()) if timer else 0
 
 
-def benchmark(out, rounds, factor):
+def benchmark(out, rounds, factor, baseline=None):
+    drivers = {name: out / name for name in DRIVERS}
+    if baseline:
+        drivers["baseline"] = baseline.resolve()
+    order = list(drivers)
     timer = shutil.which("time")
     if not timer:
         sys.exit("Install GNU time to measure peak RSS.")
@@ -90,15 +94,15 @@ def benchmark(out, rounds, factor):
         oracle = prepare(path, *inputs)
         for i in range(rounds + 1):
             # Discard a warm-up run and rotate starting order between rounds.
-            k = i % len(DRIVERS)
-            for name in DRIVERS[k:] + DRIVERS[:k]:
-                results, rss = measure(out / name, path, factor, oracle, timer)
+            k = i % len(order)
+            for name in order[k:] + order[:k]:
+                results, rss = measure(drivers[name], path, factor, oracle, timer)
                 if i:
                     for op, (ns, reps, total) in results.items():
                         samples.append((case, i, name, op, ns, reps, total, rss))
         print("median per workload (microseconds), median peak process RSS (KiB)")
         print(f"{'driver':12}", *(f"{op:>12}" for op in OPS), "     RSS")
-        for name in DRIVERS:
+        for name in drivers:
             rows = [s for s in samples if s[0] == case and s[2] == name]
             times = [statistics.median(s[4] / s[5] / 1000 for s in rows if s[3] == op)
                      for op in OPS]
@@ -115,6 +119,7 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path, help="directory holding the compiled drivers")
     parser.add_argument("--rounds", type=int, default=9)
     parser.add_argument("--factor", type=int, default=8)
+    parser.add_argument("--baseline", type=Path, help="include an older compiled driver in the rotation")
     parser.add_argument("--smoke", action="store_true", help="only check Rattle on synthetic input")
     args = parser.parse_args()
     if args.rounds < 1 or not 1 <= args.factor <= 10000:
@@ -128,4 +133,4 @@ if __name__ == "__main__":
         cpu = min(os.sched_getaffinity(0))
         os.sched_setaffinity(0, {cpu})
         print(f"CPU {cpu}, {args.rounds} measured rounds, factor {args.factor}")
-        benchmark(out, args.rounds, args.factor)
+        benchmark(out, args.rounds, args.factor, args.baseline)

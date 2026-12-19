@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Combine two dense containers four 64-bit words at a time.
+//! The caller counts the set bits after the whole result is stored.
+use super::Op;
+use std::simd::prelude::*;
+use core::slice::{chunk_at_mut, copy_chunk_at};
+
+ghost { from native.Bits use test_bit };
+ghost { from native.List use get_or };
+
+#[total]
+#[inline(always)]
+fn union4(a: u64x4, b: u64x4) -> u64x4
+    ensures { (j i : ℕ) → j < 4 → test_bit (get_or result j 0) i ≡ (test_bit (get_or a j 0) i || test_bit (get_or b j 0) i) }
+{
+    a | b
+}
+
+#[total]
+#[inline(always)]
+fn intersection4(a: u64x4, b: u64x4) -> u64x4
+    ensures { (j i : ℕ) → j < 4 → test_bit (get_or result j 0) i ≡ (test_bit (get_or a j 0) i && test_bit (get_or b j 0) i) }
+{
+    a & b
+}
+
+#[total]
+#[inline(always)]
+fn difference4(a: u64x4, b: u64x4) -> u64x4
+    ensures { (j i : ℕ) → j < 4 → i < 64 → test_bit (get_or result j 0) i ≡ (test_bit (get_or a j 0) i && not (test_bit (get_or b j 0) i)) }
+{
+    a & !b
+}
+
+pub fn combine(a: &[u64], b: &[u64], op: Op) -> Vec<u64>
+    total_if { (length a.now ≡ 1024) × (length b.now ≡ 1024) }
+    panics_only_if { (length a.now ≢ 1024) ⊎ (length b.now ≢ 1024) }
+    ensures { length result ≡ 1024 }
+    ensures membership {
+        (x : ℕ) → x < 65536 →
+        specs.member (λ j. get_or result j 0) x ≡ specs.apply_bit op
+            (specs.member (λ j. get_or a.now j 0) x)
+            (specs.member (λ j. get_or b.now j 0) x)
+    }
+{
+    assert!(a.len() == 1024 && b.len() == 1024);
+    let mut words = vec![0u64; 1024];
+    for block in 0..256 {
+        let i = block * 4;
+        let left = u64x4::from_array(copy_chunk_at(a, i));
+        let right = u64x4::from_array(copy_chunk_at(b, i));
+        let lanes = match op {
+            Op::Union => union4(left, right),
+            Op::Intersection => intersection4(left, right),
+            Op::Difference => difference4(left, right),
+        }.to_array();
+        *chunk_at_mut(&mut words, i) = lanes;
+    }
+    words
+}

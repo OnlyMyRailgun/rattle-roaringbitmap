@@ -3,8 +3,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.rattle_roaringbitmap.crate.given use word-pack-given, word-append_word-given, word-unpack-given
-from Rattle.rattle_roaringbitmap.specs use member, in_array, ordered
+from Rattle.rattle_roaringbitmap.crate.given use word-pack-given, word-append_word-given, word-unpack-given, container-dense-combine-given
+from Rattle.rattle_roaringbitmap.specs use member, in_array, ordered, apply_bit
 from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌*◌, ◌+◌, ◌<◌
 from native.Bits use test_bit
 from native.Bool use eqb, ltb
@@ -37,4 +37,10 @@ word-unpack = record {
   loop-i = λ now. ((x : ℕ) →
       in_array now.values x ≡ (ltb (x / 64) now.i && member (λ i. get_or now.words.now i 0) x))
       × ordered now.values (now.i * 64);
+}
+
+abbrev pub container-dense-combine {𝓁} : container-dense-combine-given {𝓁, _}
+container-dense-combine = record {
+  loop-block = λ now. (length now.words ≡ 1024) × ((j i : ℕ) → j < now.block * 4 → i < 64 →
+      test_bit (get_or now.words j 0) i ≡ apply_bit now.op (test_bit (get_or now.a.now j 0) i) (test_bit (get_or now.b.now j 0) i));
 }

@@ -1,0 +1,76 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Sparse ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.core.specs.Lemmas.Numbers.Simd use get_or-zip_with
+from Rattle.rattle_roaringbitmap.crate.needs use container-sparse-matches8-returns-goal
+from Rattle.rattle_roaringbitmap.specs use in_array
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-replicate, length, lengths, replicate, take
+from native.Bool use eqb
+from std.Bool use Bool, false, ◌||◌
+from std.List use List, [], ◌∷◌, zip_with
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- Track one selected bit as well as the length of the comparison mask.
+abbrev Lane : ℕ → List Bool → Bool → Type 0
+Lane j flags bit = (length flags ≡ 8) × (get_or flags j false ≡ bit)
+
+merge : {left right out : List Bool} {a b : Bool} {j : ℕ} →
+    j < 8 → out ≡ zip_with ◌||◌ left right →
+    Lane j left a → Lane j right b → Lane j out (a || b)
+merge {left} {right} {out} {a} {b} {j} h is l r =
+    (grind lengths, rw (is, get_or-zip_with ◌||◌ left right j false false false omega omega, l.1, r.1))
+
+compare : {v b repeated : List ℕ} {flags : List Bool} {j i value : ℕ} →
+    j < 8 → length v ≡ 8 → i < length b → get_elem? b i ≡ some value →
+    repeated ≡ replicate 8 value → flags ≡ zip_with eqb v repeated →
+    Lane j flags (eqb (get_or v j 0) (get_or b i 0))
+compare {v} {b} {repeated} {flags} {j} {i} {value} h size bound item copied is =
+    (grind lengths, rw (is, get_or-zip_with eqb v repeated j 0 0 false omega (grind lengths),
+      copied, get_or-replicate value 0 8 h) (grind_qf (get_elem?-eq-get_or b 0 bound)))
+
+-- A balanced tree of disjunctions is the membership test of the first eight values.
+first8 : (xs : List ℕ) (x : ℕ) → 7 < length xs →
+    (((eqb x (get_or xs 0 0) || eqb x (get_or xs 1 0)) || (eqb x (get_or xs 2 0) || eqb x (get_or xs 3 0))) ||
+     ((eqb x (get_or xs 4 0) || eqb x (get_or xs 5 0)) || (eqb x (get_or xs 6 0) || eqb x (get_or xs 7 0))))
+    ≡ in_array (take 8 xs) x
+unfolding in_array
+first8 [] x h = absurd omega
+first8 (_ ∷ []) x h = absurd omega
+first8 (_ ∷ _ ∷ []) x h = absurd omega
+first8 (_ ∷ _ ∷ _ ∷ []) x h = absurd omega
+first8 (_ ∷ _ ∷ _ ∷ _ ∷ []) x h = absurd omega
+first8 (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) x h = absurd omega
+first8 (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) x h = absurd omega
+first8 (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) x h = absurd omega
+first8 (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ rest) x n = grind_qf
+
+pub container-sparse-matches8-returns {𝓁} : container-sparse-matches8-returns-goal {𝓁}
+container-sparse-matches8-returns k j h =
+    let p = merge h k.bitor-p.ensures.value
+      (compare h k.ranges.v-length k.check_bound.ensures.value k.element-b.is
+        k.splat.ensures.value k.simd_eq.ensures.value)
+      (compare h k.ranges.v-length k.check_bound-2.ensures.value k.element-b-2.is
+        k.splat-2.ensures.value k.simd_eq-2.ensures.value) in
+    let q = merge h k.bitor-q.ensures.value
+      (compare h k.ranges.v-length k.check_bound-3.ensures.value k.element-b-3.is
+        k.splat-3.ensures.value k.simd_eq-3.ensures.value)
+      (compare h k.ranges.v-length k.check_bound-4.ensures.value k.element-b-4.is
+        k.splat-4.ensures.value k.simd_eq-4.ensures.value) in
+    let r = merge h k.bitor-r.ensures.value
+      (compare h k.ranges.v-length k.check_bound-5.ensures.value k.element-b-5.is
+        k.splat-5.ensures.value k.simd_eq-5.ensures.value)
+      (compare h k.ranges.v-length k.check_bound-6.ensures.value k.element-b-6.is
+        k.splat-6.ensures.value k.simd_eq-6.ensures.value) in
+    let s = merge h k.bitor-s.ensures.value
+      (compare h k.ranges.v-length k.check_bound-7.ensures.value k.element-b-7.is
+        k.splat-7.ensures.value k.simd_eq-7.ensures.value)
+      (compare h k.ranges.v-length k.check_bound-8.ensures.value k.element-b-8.is
+        k.splat-8.ensures.value k.simd_eq-8.ensures.value) in
+    let answer = merge h k.bitor-3.ensures.value
+      (merge h k.bitor.ensures.value p q) (merge h k.bitor-2.ensures.value r s) in
+    rw (answer.1, first8 k.args.b.now (get_or k.args.v j 0) k.check_bound-8.ensures.value)

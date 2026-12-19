@@ -105,9 +105,34 @@ fn check_conversions() {
     assert_eq!(word::pack(&all), full);
 }
 
+fn check_sparse_lanes() {
+    for &n in &[7u32, 8, 9, 15, 16, 17, 31, 32, 33, 65, 257] {
+        let mut a = RoaringBitmap::new();
+        let mut b = RoaringBitmap::new();
+        let mut expected = Vec::new();
+        // Offset matching values by one lane and keep the final value in both.
+        for i in 1u32..n {
+            let x = 0xffff_8000u32 - n + 2 * i;
+            a.insert(x);
+            b.insert(x + 2);
+            if i > 1 {
+                expected.push(x);
+            }
+        }
+        a.insert(u32::MAX);
+        b.insert(u32::MAX);
+        expected.push(u32::MAX);
+        assert_eq!(a.intersection(&b).to_vec(), expected);
+        assert_eq!(b.intersection(&a).to_vec(), expected);
+        assert_eq!(a.difference(&b).to_vec(), vec![0xffff_8000u32 - n + 2]);
+        assert_eq!(a.union(&b).len(), n as u64 + 1);
+    }
+}
+
 fn main() {
     check_boundaries();
     check_switches();
     check_dense();
     check_conversions();
+    check_sparse_lanes();
 }

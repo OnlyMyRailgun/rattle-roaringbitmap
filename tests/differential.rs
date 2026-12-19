@@ -1,82 +1,90 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Compare the Rust-compatible library source with an independent ordered set.
+//! Generate little-endian u32 records for the native Rattle test driver.
+//! Two header words count set handles and records. Each record starts with
+//! its operation and set handle. Snapshots include every member in order.
 
-use rattle_roaringbitmap::RoaringBitmap;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Write};
 use std::ops::Range;
 
-fn check(bits: &RoaringBitmap, set: &BTreeSet<u32>) {
-    assert_eq!(bits.len(), set.len() as u64);
-    assert_eq!(bits.is_empty(), set.is_empty());
-    let mut sizes = std::collections::BTreeMap::new();
+#[derive(Default)]
+struct Cases {
+    sets: Vec<BTreeSet<u32>>,
+    records: u32,
+    data: Vec<u8>,
+}
+
+fn snapshot(out: &mut Vec<u8>, set: &BTreeSet<u32>) {
+    let mut sizes = BTreeMap::new();
     for x in set {
         *sizes.entry(x >> 16).or_insert(0usize) += 1;
     }
     let arrays = sizes.values().filter(|&&n| n <= 4096).count();
-    assert_eq!(bits.container_counts(), (arrays, sizes.len() - arrays));
-    let values = bits.to_vec();
-    assert_eq!(values.len(), set.len());
-    for (i, (actual, expected)) in values.iter().zip(set).enumerate() {
-        assert_eq!(actual, expected, "sorted output at index {i}");
-        assert!(bits.contains(*expected), "missing {expected:#010x}");
+    for n in [set.len(), arrays, sizes.len() - arrays] {
+        out.extend((n as u32).to_le_bytes());
+    }
+    for x in set {
+        out.extend(x.to_le_bytes());
     }
 }
 
-struct Pair {
-    bits: RoaringBitmap,
-    set: BTreeSet<u32>,
-}
+impl Cases {
+    fn empty(&mut self) -> usize {
+        self.sets.push(BTreeSet::new());
+        self.sets.len() - 1
+    }
 
-impl Pair {
-    fn new() -> Self {
-        Self {
-            bits: RoaringBitmap::new(),
-            set: BTreeSet::new(),
+    fn record(&mut self, words: &[u32]) {
+        self.records += 1;
+        for x in words {
+            self.data.extend(x.to_le_bytes());
         }
     }
 
-    fn insert(&mut self, x: u32) {
-        assert_eq!(self.bits.insert(x), self.set.insert(x), "insert {x:#010x}");
-        assert!(self.bits.contains(x), "after inserting {x:#010x}");
+    fn insert(&mut self, id: usize, x: u32) {
+        let ok = self.sets[id].insert(x);
+        self.record(&[0, id as u32, x, ok as u32, self.sets[id].len() as u32]);
     }
 
-    fn remove(&mut self, x: u32) {
-        assert_eq!(self.bits.remove(x), self.set.remove(&x), "remove {x:#010x}");
-        assert!(!self.bits.contains(x), "after removing {x:#010x}");
+    fn remove(&mut self, id: usize, x: u32) {
+        let ok = self.sets[id].remove(&x);
+        self.record(&[1, id as u32, x, ok as u32, self.sets[id].len() as u32]);
     }
 
-    fn from_blocks(blocks: &[(u16, Range<u32>)]) -> Self {
-        let mut pair = Self::new();
+    fn contains(&mut self, id: usize, x: u32) {
+        let set = &self.sets[id];
+        self.record(&[2, id as u32, x, set.contains(&x) as u32, set.len() as u32]);
+    }
+
+    fn check(&mut self, id: usize) {
+        self.record(&[3, id as u32]);
+        snapshot(&mut self.data, &self.sets[id]);
+    }
+
+    fn check_ops(&mut self, a: usize, b: usize) {
+        self.record(&[4, a as u32, b as u32]);
+        let (left, right) = (&self.sets[a], &self.sets[b]);
+        snapshot(&mut self.data, &(left | right));
+        snapshot(&mut self.data, &(left & right));
+        snapshot(&mut self.data, &(left - right));
+        self.check(a);
+        self.check(b);
+    }
+
+    fn blocks(&mut self, blocks: &[(u16, Range<u32>)]) -> usize {
+        let id = self.empty();
         for (key, lows) in blocks {
             for low in lows.clone() {
-                pair.insert((u32::from(*key) << 16) | low);
+                self.insert(id, (u32::from(*key) << 16) | low);
             }
         }
-        pair
-    }
-
-    fn check_ops(&self, other: &Self) {
-        check(
-            &self.bits.union(&other.bits),
-            &self.set.union(&other.set).copied().collect(),
-        );
-        check(
-            &self.bits.intersection(&other.bits),
-            &self.set.intersection(&other.set).copied().collect(),
-        );
-        check(
-            &self.bits.difference(&other.bits),
-            &self.set.difference(&other.set).copied().collect(),
-        );
-        check(&self.bits, &self.set);
-        check(&other.bits, &other.set);
+        id
     }
 }
 
-#[test]
-fn word_and_key_boundaries() {
-    let mut pair = Pair::new();
+fn word_and_key_boundaries(c: &mut Cases) {
+    let id = c.empty();
     let values = [
         65536,
         u32::MAX,
@@ -91,58 +99,55 @@ fn word_and_key_boundaries() {
         65537,
     ];
     for x in values {
-        pair.remove(x);
-        pair.insert(x);
-        pair.insert(x);
-        check(&pair.bits, &pair.set);
+        c.remove(id, x);
+        c.insert(id, x);
+        c.insert(id, x);
+        c.check(id);
     }
     for x in values {
-        pair.remove(x);
-        pair.remove(x);
-        check(&pair.bits, &pair.set);
+        c.remove(id, x);
+        c.remove(id, x);
+        c.check(id);
     }
 }
 
-#[test]
-fn repeat_promotions_and_demotions() {
+fn repeat_promotions_and_demotions(c: &mut Cases) {
     // Multiplication by an odd number permutes the low 16 bits.
     let value = |i: u32| 0x1234_0000 | ((i * 40503) & 0xffff);
-    let mut pair = Pair::new();
+    let id = c.empty();
     for i in 0..4096 {
-        pair.insert(value(i));
+        c.insert(id, value(i));
     }
-    pair.insert(value(0));
-    check(&pair.bits, &pair.set);
+    c.insert(id, value(0));
+    c.check(id);
     for i in 4096..4104 {
-        pair.insert(value(i));
-        pair.insert(value(i));
-        check(&pair.bits, &pair.set);
-        pair.remove(value(i));
-        check(&pair.bits, &pair.set);
+        c.insert(id, value(i));
+        c.insert(id, value(i));
+        c.check(id);
+        c.remove(id, value(i));
+        c.check(id);
     }
     for i in (0..4096).rev() {
-        pair.remove(value(i));
+        c.remove(id, value(i));
     }
-    check(&pair.bits, &pair.set);
+    c.check(id);
 }
 
-#[test]
-fn full_last_block() {
+fn full_last_block(c: &mut Cases) {
     // A full block has one more element than a u16 can count.
-    let mut full = Pair::from_blocks(&[(0xffff, 0..65536)]);
-    check(&full.bits, &full.set);
+    let id = c.blocks(&[(0xffff, 0..65536)]);
+    c.check(id);
     for x in [u32::MAX, 0xffff_0000, 0xffff_003f, 0xffff_0040] {
-        full.remove(x);
-        full.remove(x);
+        c.remove(id, x);
+        c.remove(id, x);
     }
-    check(&full.bits, &full.set);
+    c.check(id);
 }
 
-#[test]
-fn set_algebra_across_container_types() {
+fn set_algebra_across_container_types(c: &mut Cases) {
     // Keys 1 and 2 produce unions of 4096 and 4097 elements. Keys 3 and 4
     // produce intersections of 4096 and 4097. Key 5 mixes sparse and dense.
-    let a = Pair::from_blocks(&[
+    let a = c.blocks(&[
         (0, 0..1),
         (1, 0..2048),
         (2, 0..4096),
@@ -150,7 +155,7 @@ fn set_algebra_across_container_types() {
         (4, 0..8192),
         (5, 63..66),
     ]);
-    let b = Pair::from_blocks(&[
+    let b = c.blocks(&[
         (1, 2048..4096),
         (2, 4096..4097),
         (3, 4096..12288),
@@ -158,16 +163,15 @@ fn set_algebra_across_container_types() {
         (5, 64..4161),
         (0xffff, 65535..65536),
     ]);
-    let empty = Pair::new();
-    a.check_ops(&b);
-    b.check_ops(&a);
-    a.check_ops(&a);
-    a.check_ops(&empty);
-    empty.check_ops(&a);
+    let empty = c.empty();
+    c.check_ops(a, b);
+    c.check_ops(b, a);
+    c.check_ops(a, a);
+    c.check_ops(a, empty);
+    c.check_ops(empty, a);
 }
 
-#[test]
-fn deterministic_mixed_workload() {
+fn deterministic_mixed_workload(c: &mut Cases) {
     let mut state = 0x3141_5926u32;
     let mut next = || {
         state ^= state << 13;
@@ -175,10 +179,10 @@ fn deterministic_mixed_workload() {
         state ^= state << 5;
         state
     };
-    let mut a = Pair::new();
-    let mut b = Pair::new();
+    let a = c.empty();
+    let b = c.empty();
     for step in 1..=20_000 {
-        let pair = if next() & 1 == 0 { &mut a } else { &mut b };
+        let id = if next() & 1 == 0 { a } else { b };
         let x = match next() % 8 {
             0 => next(),
             1 => 0xffff_0000 | (next() & 0xffff),
@@ -186,15 +190,116 @@ fn deterministic_mixed_workload() {
             _ => next() & 0x00ff,
         };
         match next() % 5 {
-            0 | 1 => pair.insert(x),
-            2 | 3 => pair.remove(x),
-            _ => assert_eq!(pair.bits.contains(x), pair.set.contains(&x), "step {step}"),
+            0 | 1 => c.insert(id, x),
+            2 | 3 => c.remove(id, x),
+            _ => c.contains(id, x),
         }
         if step % 1000 == 0 {
-            check(&a.bits, &a.set);
-            check(&b.bits, &b.set);
+            c.check(a);
+            c.check(b);
         }
     }
-    a.check_ops(&b);
-    b.check_ops(&a);
+    c.check_ops(a, b);
+    c.check_ops(b, a);
+}
+
+fn sparse_lane_boundaries(c: &mut Cases) {
+    fn sparse(c: &mut Cases, lows: impl IntoIterator<Item = u32>) -> usize {
+        let id = c.empty();
+        for low in lows {
+            c.insert(id, 0xffff_0000 + low);
+        }
+        id
+    }
+
+    for n in [7u32, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 257, 4096] {
+        // Straddle the u16 sign bit. Omitting one value shifts matches across
+        // successive vector boundaries, while alternating values never match.
+        let lows = (0..n).map(|i| 32768 - n + 2 * i);
+        let a = sparse(c, lows.clone());
+        let shorter = sparse(c, lows.clone().skip(1));
+        let alternating = sparse(c, lows.map(|x| x + 1));
+        c.check_ops(a, a);
+        for b in [shorter, alternating] {
+            c.check_ops(a, b);
+            c.check_ops(b, a);
+        }
+    }
+
+    // Disjoint ranges and skewed sizes, including a match at u32::MAX.
+    let first = sparse(c, 0..33);
+    let last = sparse(c, 65503..65536);
+    let spread = sparse(c, (0..4096).map(|i| 16 * i + 15));
+    c.check_ops(first, last);
+    c.check_ops(last, first);
+    c.check_ops(last, spread);
+    c.check_ops(spread, last);
+}
+
+// Exercise every byte shuffle mask in each half of a two-block filter.
+fn sparse_masks(c: &mut Cases) {
+    for mask in 0u32..256 {
+        let a = c.empty();
+        let b = c.empty();
+        for i in 0..16 {
+            let x = 0xffff_0000 + i * 2;
+            c.insert(a, x);
+            c.insert(b, x + ((mask >> (i % 8)) & 1));
+        }
+        // Keep even the all-match mask out of the identical-array shortcut.
+        c.insert(a, 0xffff_0020);
+        c.insert(b, 0xffff_0021);
+        c.check_ops(a, b);
+    }
+}
+
+// Include unequal tails, with and without an actual u16::MAX in the result.
+fn sparse_tails(c: &mut Cases) {
+    for na in 1..32 {
+        for nb in 1..32 {
+            let a = c.empty();
+            let b = c.empty();
+            for i in 0..na {
+                c.insert(a, 65535 - (5 * i + na % 2));
+            }
+            for i in 0..nb {
+                c.insert(b, 65535 - (3 * i + nb % 2));
+            }
+            c.check_ops(a, b);
+        }
+    }
+}
+
+// Check irregular matches across block boundaries and through a promotion.
+fn sparse_overlap(c: &mut Cases) {
+    for n in [15u32, 17, 33, 127, 512, 1025, 2731, 4096] {
+        let a = c.empty();
+        let b = c.empty();
+        // Distinct low values in a pseudorandom order, with half shared.
+        let low = |i: u32| 0xabcd_0000 | ((i * 40503) & 0xffff);
+        for i in 0..n {
+            c.insert(a, low(i));
+            c.insert(b, low(i + n / 2));
+        }
+        c.check_ops(a, b);
+        c.check_ops(b, a);
+    }
+}
+
+fn main() {
+    let mut c = Cases::default();
+    word_and_key_boundaries(&mut c);
+    repeat_promotions_and_demotions(&mut c);
+    full_last_block(&mut c);
+    set_algebra_across_container_types(&mut c);
+    deterministic_mixed_workload(&mut c);
+    sparse_lane_boundaries(&mut c);
+    sparse_masks(&mut c);
+    sparse_tails(&mut c);
+    sparse_overlap(&mut c);
+
+    let mut out = io::stdout().lock();
+    out.write_all(&(c.sets.len() as u32).to_le_bytes()).unwrap();
+    out.write_all(&c.records.to_le_bytes()).unwrap();
+    out.write_all(&c.data).unwrap();
 }
