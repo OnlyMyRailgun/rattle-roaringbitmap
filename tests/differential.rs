@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 //! Compare the Rust-compatible library source with an independent ordered set.
 
 use rattle_roaringbitmap::RoaringBitmap;

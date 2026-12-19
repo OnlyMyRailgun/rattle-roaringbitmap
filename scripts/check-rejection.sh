@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # Deliberately break the union kernel in a disposable copy. A compile error
 # elsewhere (including a missing compiler) must not count as a rejection.
 set -euo pipefail

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # Build the common executable subset with rustc for comparison with BTreeSet.
 # Only the native Rattle build reads the contracts and checks the proofs.
 set -euo pipefail

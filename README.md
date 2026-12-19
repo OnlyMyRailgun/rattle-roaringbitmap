@@ -59,3 +59,9 @@ For a source-built Rattle checkout, [BUILD.bazel](BUILD.bazel) exposes `//:rattl
 The directory merge, array search, cardinality bookkeeping and conversion loops are tested. The proof connecting the complete public API to the model remains open. This release covers in-memory array and bitmap containers. Run containers, portable serialization, 64-bit keys and explicit SIMD are outside the current scope.
 
 Rattle is an unaudited research preview. Its [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) documents the trusted components and known limitations. Use this project for experiments.
+
+## License
+
+You may use this project under either the [MIT License](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option.
+
+SPDX expression `MIT OR Apache-2.0`

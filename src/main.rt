@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 //! Native tests. A failed assertion aborts the executable.
 #![dialect(Rust)]
 

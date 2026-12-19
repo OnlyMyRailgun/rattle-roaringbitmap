@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Check src/lib.rt against the prebuilt Rattle release used by rattle-run.
 
 The runner builds executables. A library instead ends with the typing step.

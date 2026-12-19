@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 //! Coordinates in a two-level bitmap. Keep the arithmetic contracts next
 //! to the code so narrowing and shifts are checked at the call boundary.
 

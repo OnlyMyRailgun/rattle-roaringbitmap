@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 THREADS ?= 3
 export THREADS
 RUN = rattle-run --threads $(THREADS) --proved --name rattle_roaringbitmap
