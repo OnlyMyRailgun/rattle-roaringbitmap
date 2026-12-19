@@ -3,8 +3,9 @@
 //! A sorted array costs two bytes per low value. A full bitmap costs 8192
 //! bytes, so switch after 4096 members in either direction.
 use crate::word;
+mod dense;
+mod sparse;
 
-const WORDS: usize = 1024;
 const ARRAY_LIMIT: usize = 4096;
 
 #[derive(Clone, Copy)]
@@ -147,14 +148,8 @@ impl Container {
 
     pub fn combine(&self, other: &Self, op: Op) -> Self {
         let store = match (&self.store, &other.store) {
-            (Store::Array(a), Store::Array(b)) => Store::Array(merge_arrays(a, b, op)),
-            (Store::Bitmap(a), Store::Bitmap(b)) => {
-                let mut words = Vec::with_capacity(WORDS);
-                for i in 0..WORDS {
-                    words.push(op.words(a[i], b[i]));
-                }
-                Store::Bitmap(words)
-            }
+            (Store::Array(a), Store::Array(b)) => Store::Array(sparse::combine(a, b, op)),
+            (Store::Bitmap(a), Store::Bitmap(b)) => Store::Bitmap(dense::combine(a, b, op)),
             (Store::Array(a), Store::Bitmap(b)) => mixed(a, b, op, true),
             (Store::Bitmap(a), Store::Array(b)) => mixed(b, a, op, false),
         };
@@ -176,32 +171,6 @@ impl Container {
         out.normalize();
         out
     }
-}
-
-fn merge_arrays(a: &[u16], b: &[u16], op: Op) -> Vec<u16> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    let mut j = 0;
-    while i < a.len() || j < b.len() {
-        if j == b.len() || (i < a.len() && a[i] < b[j]) {
-            if op.keep_left() {
-                out.push(a[i]);
-            }
-            i += 1;
-        } else if i == a.len() || b[j] < a[i] {
-            if op.keep_right() {
-                out.push(b[j]);
-            }
-            j += 1;
-        } else {
-            if op.keep_both() {
-                out.push(a[i]);
-            }
-            i += 1;
-            j += 1;
-        }
-    }
-    out
 }
 
 // When the result is a subset of the array, probe only its members.

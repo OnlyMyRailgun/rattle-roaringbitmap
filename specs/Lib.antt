@@ -3,6 +3,7 @@
 -- Functional model of a Roaring key and its container. These theorems
 -- describe pure operations. They do not assume the Rattle code realizes them.
 from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.rattle_roaringbitmap.types use container-Op as Operation
 from native.Bits use
     bit_not, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit-cond,
     test_bit-two-pow, zero-test_bit
@@ -135,3 +136,9 @@ increasing_push (z ∷ zs) x old =
 pub ordered_push : (xs : List ℕ) (x bound : ℕ) → ordered xs x → x < bound → ordered (xs ++ [ x ]) bound
 ordered_push xs x bound old less =
     (increasing_push xs x old, λ y has. grind_qf (in_array_push xs x y, old.1 y))
+
+-- Boolean semantics of a container operation at a single position.
+abbrev pub apply_bit : Operation → Bool → Bool → Bool
+apply_bit Operation.Union a b = a || b
+apply_bit Operation.Intersection a b = a && b
+apply_bit Operation.Difference a b = a && not b
