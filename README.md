@@ -1,11 +1,11 @@
-# rattle-roaring
+# rattle-roaringbitmap
 
 A 32-bit [Roaring bitmap](https://roaringbitmap.org/) in [Rattle](https://github.com/anthropics/rattle), with machine-checked AnTT proofs for the dense bit operations. [中文说明](README.zh-CN.md)
 
 A bitmap stores unsigned integers in ascending order without duplicates. The high 16 bits select a container. Up to 4,096 low values fit in a sorted array of `u16`. Adding the 4,097th value switches that container to 1,024 `u64` words. Removing a value switches it back at 4,096. Empty containers disappear.
 
 ```rust
-use rattle_roaring::RoaringBitmap;
+use rattle_roaringbitmap::RoaringBitmap;
 
 let mut a = RoaringBitmap::new();
 a.insert(42);
@@ -48,7 +48,7 @@ make release
 
 Only the differential tests need rustc. [Their script](scripts/differential.sh) copies the Rust-compatible source into a temporary directory and removes the dialect marker and proof annotations. This lets the test oracle use Rust's standard library. The original `.rt` files go directly to Rattle for the library and native builds.
 
-For a source-built Rattle checkout, [BUILD.bazel](BUILD.bazel) exposes `//:rattle_roaring`. [MODULE.bazel](MODULE.bazel) expects the upstream repository at `../rattle`. The Make targets use the prebuilt bundle independently of Bazel.
+For a source-built Rattle checkout, [BUILD.bazel](BUILD.bazel) exposes `//:rattle_roaringbitmap`. [MODULE.bazel](MODULE.bazel) expects the upstream repository at `../rattle`. The Make targets use the prebuilt bundle independently of Bazel.
 
 ## What the proofs cover
 

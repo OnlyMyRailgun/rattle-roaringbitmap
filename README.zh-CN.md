@@ -1,4 +1,4 @@
-# rattle-roaring
+# rattle-roaringbitmap
 
 用 [Rattle](https://github.com/anthropics/rattle) 实现的 32 位 Roaring 位图。支持增删查、并集、交集、差集和升序导出。[英文文档](README.md)包含示例、工具链版本和校验值。
 

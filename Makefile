@@ -1,6 +1,6 @@
 THREADS ?= 3
 export THREADS
-RUN = rattle-run --threads $(THREADS) --proved --name rattle_roaring
+RUN = rattle-run --threads $(THREADS) --proved --name rattle_roaringbitmap
 
 .PHONY: check library native release differential rejection
 check: library native differential rejection

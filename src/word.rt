@@ -93,7 +93,7 @@ pub fn remove(bits: u64, low: u16) -> u64
 }
 
 ghost { from native.List use get_or };
-ghost { from Rattle.rattle_roaring.specs use member };
+ghost { from Rattle.rattle_roaringbitmap.specs use member };
 
 pub fn has(words: &[u64], low: u16) -> bool
     panics_only_if { length words.now < 1024 }

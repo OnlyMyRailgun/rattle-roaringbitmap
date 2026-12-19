@@ -1,4 +1,4 @@
-module(name = "rattle_roaring")
+module(name = "rattle_roaringbitmap")
 
 bazel_dep(name = "rattle")
 local_path_override(

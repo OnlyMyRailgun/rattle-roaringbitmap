@@ -15,9 +15,9 @@ for src in src/{lib,bitmap,container,word}.rt; do
         -e '/^    panics_only_if { .* }$/d' \
         -e '/^    ensures { .* }$/d' "$src" > "$work/$module.rs"
 done
-rustc --edition=2021 --crate-type lib --crate-name rattle_roaring \
+rustc --edition=2021 --crate-type lib --crate-name rattle_roaringbitmap \
     -C opt-level=2 -C overflow-checks=yes "$work/lib.rs" --out-dir "$work"
 rustc --edition=2021 --test tests/differential.rs \
-    --extern "rattle_roaring=$work/librattle_roaring.rlib" \
+    --extern "rattle_roaringbitmap=$work/librattle_roaringbitmap.rlib" \
     -C opt-level=2 -C overflow-checks=yes -o "$work/differential"
 "$work/differential" "$@"

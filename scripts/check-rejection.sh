@@ -12,7 +12,7 @@ if cmp -s src/word.rt "$work/src/word.rt"; then
     exit 1
 fi
 if XDG_CACHE_HOME="$work/cache" rattle-run --threads "${THREADS:-3}" --proved \
-        --name rattle_roaring --build-only "$work" > "$work/log" 2>&1; then
+        --name rattle_roaringbitmap --build-only "$work" > "$work/log" 2>&1; then
     echo "The compiler accepted a broken union" >&2
     exit 1
 fi

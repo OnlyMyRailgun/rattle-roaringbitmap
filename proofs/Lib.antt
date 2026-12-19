@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub from Rattle.core.specs.Lemmas.Auto use with_powers as default_tactic
-from Rattle.rattle_roaring.crate.needs use
+from Rattle.rattle_roaringbitmap.crate.needs use
     word-contains-returns-goal, word-union-returns-goal, word-intersection-returns-goal,
     word-difference-returns-goal, word-insert-returns-goal, word-remove-returns-goal,
     word-has-returns-goal, word-set-returns-clause-membership-goal, word-clear-returns-clause-membership-goal
@@ -9,7 +9,7 @@ from native.Bits use
     bit_and-two-pow, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit-two-pow, two-pow-pos
 from native.Nat use mod-eq_of_lt
 from Prim.Native.Nat use ◌%◌, ◌/◌
-from Rattle.rattle_roaring.specs use member
+from Rattle.rattle_roaringbitmap.specs use member
 from native.List use get_elem?-eq-get_or, get_or-set_same, get_or-set-ne
 
 pub word-contains-returns {𝓁} : word-contains-returns-goal {𝓁}

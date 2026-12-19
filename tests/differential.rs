@@ -1,6 +1,6 @@
 //! Compare the Rust-compatible library source with an independent ordered set.
 
-use rattle_roaring::RoaringBitmap;
+use rattle_roaringbitmap::RoaringBitmap;
 use std::collections::BTreeSet;
 use std::ops::Range;
 

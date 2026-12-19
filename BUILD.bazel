@@ -1,7 +1,7 @@
 load("@rattle//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
-    name = "rattle_roaring",
+    name = "rattle_roaringbitmap",
     deps = ["@rattle//library/std"],
     visibility = ["//visibility:public"],
 )

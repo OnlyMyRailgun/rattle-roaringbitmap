@@ -36,7 +36,7 @@ def check(work):
     if not (steps / "theorem.args").is_file():
         raise SystemExit(f"Missing {steps}/theorem.args. See README.md for the bundle version.")
 
-    name = "rattle_roaring"
+    name = "rattle_roaringbitmap"
     src = project / "src/lib.rt"
     args = (steps / "theorem.args").read_text().splitlines()
     bodies = (steps / "bodies.args").read_text().splitlines()
