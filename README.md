@@ -9,6 +9,7 @@
   · <a href="https://onlymyrailgun.github.io/rattle-roaringbitmap/article.html">Article</a>
   · <a href="#benchmarks">Benchmarks</a>
   · <a href="#using-the-library">Usage</a>
+  · <a href="#portable-storage">Portable format</a>
   · <a href="#what-antt-checks">Proofs</a>
   · <a href="#run-the-checks">Setup</a>
   · <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/releases">Releases</a>
@@ -18,7 +19,7 @@ An in-memory set of unsigned 32-bit integers built with [Rattle](https://github.
 
 **Switching between sorted arrays and bitmaps preserves every member.** [AnTT](https://github.com/anthropics/rattle/tree/main/antt) checks this property on both conversion loops, along with [selected SIMD operations](#what-antt-checks).
 
-Research software for **x86-64 Linux with AVX2**. The current release supports array and bitmap containers. Run containers, portable serialization and 64-bit keys remain future work.
+Research software for **x86-64 Linux with AVX2**. The **v0.3.0 development branch** adds [portable serialization and run containers](docs/portable.md). 64-bit keys are outside this release.
 
 ## Benchmarks
 
@@ -75,9 +76,27 @@ fn main() {
 
 ## What happens at 4,097?
 
-The high 16 bits select a container. The low 16 bits identify a member within it. In one container, 4,096 two-byte values take 8 KiB of payload, the same as a bitmap of 1,024 eight-byte words. Inserting the 4,097th distinct value switches that container to a bitmap. Removing it switches back to an array. `container_counts()` returns the number of array containers followed by the number of bitmap containers.
+With default insertion, the high 16 bits select a container. The low 16 bits identify a member within it. In one container, 4,096 two-byte values take 8 KiB of payload, the same as a bitmap of 1,024 eight-byte words. Inserting the 4,097th distinct value switches that container to a bitmap. Removing it switches back to an array. `container_counts()` returns the number of array containers followed by the number of bitmap containers.
 
 ![In bucket 42, inserting 3 switches the array to a bitmap. Removing 3 reverses the change. Member 5 survives both conversions.](docs/assets/containers.svg)
+
+## Portable storage
+
+Call `run_optimize()` to compress consecutive values, then `serialize()` to write a [portable Roaring record](docs/portable.md). One complete 16-bit block shrinks from 8,208 bytes to 15. An alternating sequence stays at 8,208 bytes. The choice depends on the distribution of values. `container_counts()` still counts just arrays and bitmaps. Use `run_container_count()` for the third representation.
+
+```rust
+let mut ids = RoaringBitmap::new();
+for x in 0u32..65_536 {
+    ids.insert(x);
+}
+assert!(ids.run_optimize());
+let bytes = ids.serialize();
+assert_eq!(bytes.len(), 15);
+let restored = RoaringBitmap::deserialize(&bytes).unwrap();
+assert_eq!(restored.len(), 65_536);
+```
+
+Use `deserialize_prefix` to read concatenated records. The [interop tests](tests/interop/check.py) exchange portable records with CRoaring, roaring-rs and Java RoaringBitmap.
 
 ## What AnTT checks
 
@@ -88,8 +107,10 @@ The high 16 bits select a container. The low 16 bits identify a member within it
 | Bitmap → array | `unpack` reads the 1,024 words and emits exactly the represented values in strictly increasing order | [Ordering lemmas](specs/Lib.antt) · [Loop proofs](proofs/Lib.antt) |
 | Dense SIMD | For two valid bitmap containers, all 65,536 output bits follow the selected set operation | [Code](src/container/dense.rt) · [Proof](proofs/Dense.antt) |
 | Sparse SIMD | Each of the eight mask bits says whether the corresponding value appears in the other block | [Code](src/container/sparse.rt) · [Proof](proofs/Sparse.antt) |
+| Sparse output | The shuffle retains the selected prefix in order. The emitter drops adjacent duplicates. The eight-lane merge network preserves sorted order and multiplicities for sorted inputs. | [Compaction](proofs/Compact.antt) · [Merge](proofs/Merge.antt) |
+| Runs and portable data | Interval-to-bitmap membership, the offset rule, header size and little-endian reads | [Runs](proofs/Runs.antt) · [Reads](proofs/Portable.antt) |
 
-An end-to-end proof of the public API remains open. [Native tests](src/main.rt) and [differential tests](tests/differential.rt) cover the switch threshold, counts, directory merges, sparse compaction and union, tails and mixed operations. Rattle is an unaudited research preview with [known limitations](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md).
+An end-to-end proof of the public API remains open. [Native tests](src/main.rt) and [differential tests](tests/differential.rt) cover the switch threshold, counts, directory merges, block advancement, tails, mixed operations, run edits and the complete portable codec. Rattle is an unaudited research preview with [known limitations](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md).
 
 **Try breaking a proof.** Run `make rejection`. The test changes OR to AND in a temporary copy, then checks that AnTT rejects the broken union. It also checks that writing every array member to bit zero breaks the packing proof.
 
@@ -124,14 +145,15 @@ make bench-smoke
 | Target | What runs |
 |---|---|
 | `make native` | Build and run the [native checks](src/main.rt) with proof checking enabled |
-| `make check` | Library proofs and typing, native checks, differential tests including 20,000 mixed operations, and two deliberate proof failures |
+| `make check` | Library proofs and typing, native checks, differential tests including 20,000 mixed operations, and five deliberate proof failures |
 | `make release` | Repeat the native checks with O3 optimization |
 | `make bench-smoke` | Compare the Rattle benchmark’s summed cardinalities and hit counts with Python sets on synthetic sparse data |
+| `make interop` | [Exchange portable records](docs/portable.md#reproduce-the-checks) with C, Rust and Java, including the official reference files |
 | `make benchmark` | Run Rattle, Rust and C for nine rounds by default. See [benchmark requirements](bench/SIMD.md#reproduce) for the extra dependencies. |
 
 The [Rust oracle](tests/differential.rs) uses `BTreeSet` to generate expected results. The [Rattle driver](tests/differential.rt) replays operations in an optimized build with proof checking enabled and compares the exact members, order, counts and return values.
 
-To reproduce the table above, use a Git checkout that includes the `v0.1.0` tag and follow the [four-binary instructions](bench/SIMD.md#reproduce).
+To reproduce the table above, use a v0.2.0 Git checkout that includes the `v0.1.0` tag and follow the [four-binary instructions](bench/SIMD.md#reproduce).
 
 ## License
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 · Unreleased
+
+- Read and write the standard 32-bit Roaring portable format with `serialize`, `serialized_size`, `deserialize` and `deserialize_prefix`. Errors use the public `DecodeError` type.
+- Add opt-in run compression, interval edits and set operations across array, bitmap and run containers. Use `run_container_count` alongside the existing two-value `container_counts`.
+- Extend AnTT proofs to sparse lane compaction, duplicate suppression, the eight-lane merge network, run-to-bitmap conversion, header arithmetic and portable integer reads. Full API and codec correctness remain open.
+- Add `make interop` for C, Rust and Java interoperability, plus native tests covering the entire 32-bit domain and five proof rejection cases.
+
 ## 0.2.0 · 2026-12-19
 
 [PR #1](https://github.com/OnlyMyRailgun/rattle-roaringbitmap/pull/1) speeds up set operations with AVX2 while keeping the public API and x86-64-v3 target unchanged.
