@@ -2,7 +2,7 @@
 
 This report records the original release. See the [SIMD comparison](SIMD.md) for a fresh run of v0.1.0 alongside the optimized code.
 
-These measurements compare the Rattle implementation with [roaring-rs 0.12.0](https://crates.io/crates/roaring/0.12.0) and [CRoaring 5.7.0](https://github.com/RoaringBitmap/CRoaring/releases/tag/v5.7.0). They describe two specific workloads on one shared Linux host.
+These measurements compare the Rattle implementation with [roaring-rs 0.12.0](https://github.com/RoaringBitmap/roaring-rs/tree/v0.12.0) and [CRoaring 5.7.0](https://github.com/RoaringBitmap/CRoaring/releases/tag/v5.7.0). They describe two specific workloads on one shared Linux host.
 
 ## Results
 

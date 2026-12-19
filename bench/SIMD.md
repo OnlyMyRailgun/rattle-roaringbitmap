@@ -32,7 +32,11 @@ The sparse workload has 128 pairs of 512-element arrays with 50% overlap. A sepa
 
 ## Reproduce
 
-Follow the [toolchain and baseline requirements](README.md#reproduce) from the project root. The benchmark pins all processes to one logical CPU, discards one warm-up per driver and rotates the four drivers over 12 measured rounds. Each driver times eight builds, eight lookup passes and 256 evaluations of each binary operation per round. The [inputs and host](README.md#inputs) match the original release report. The baseline and candidate binaries ran together on the same host for this comparison.
+Start with the [Rattle setup](../README.md#run-the-checks). The comparison also requires GCC, Cargo, GNU time, curl and sha256sum. The first run downloads pinned CRoaring sources, Rust dependencies and the Census archive.
+
+For a three-way comparison of the current checkout, roaring-rs and CRoaring, run `make benchmark` from the project root. It measures nine rounds by default.
+
+To reproduce the **12-round table** above, use a Git checkout of v0.2.0 that includes the `v0.1.0` tag. Run the following commands from the repository root to build the old Rattle version separately and include it in the rotation.
 
 ```sh
 mkdir -p build/reference
@@ -44,4 +48,6 @@ python3 bench/run.py build/bench --rounds 12 --factor 8 \
     --baseline build/reference/build/bench/rattle
 ```
 
-Each new run writes `build/bench/samples.csv`. For each dataset, driver and operation, divide `elapsed_ns` by `repetitions` and 1,000, then take the median. The `baseline` rows identify the old binary. Checksum validation runs on every measurement. CI runs correctness tests without a timing threshold.
+The benchmark pins all processes to one logical CPU, discards one warm-up per driver and rotates the four drivers over 12 measured rounds. Each driver times eight builds, eight lookup passes and 256 evaluations of each binary operation per round. The [inputs](README.md#inputs) and [host](README.md#reproduce) match the original release report.
+
+Each run writes `build/bench/samples.csv`. For each dataset, driver and operation, divide `elapsed_ns` by `repetitions` and 1,000, then take the median. The `baseline` rows identify the old binary. The runner checks summed cardinalities and hit counts on every measurement. CI checks the Rattle driver on synthetic sparse data without a timing threshold.
