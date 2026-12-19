@@ -49,3 +49,6 @@ jobs:
       # Both native builds use the same rattle-run output directory.
       - name: Run optimized native checks
         run: make release
+
+      - name: Check benchmark driver against a Python set
+        run: make bench-smoke

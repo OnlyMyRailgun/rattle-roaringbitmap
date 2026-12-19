@@ -23,3 +23,16 @@ differential:
 
 rejection:
 	./scripts/check-rejection.sh
+
+BENCH_DIR := $(CURDIR)/build/bench
+
+.PHONY: bench-rattle bench-smoke benchmark
+bench-rattle:
+	./bench/build-rattle.sh "$(BENCH_DIR)"
+
+bench-smoke: bench-rattle
+	python3 bench/run.py "$(BENCH_DIR)" --smoke
+
+benchmark: bench-rattle
+	./bench/baselines/build.sh "$(BENCH_DIR)"
+	python3 bench/run.py "$(BENCH_DIR)"
