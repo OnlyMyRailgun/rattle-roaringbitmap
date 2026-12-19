@@ -1,10 +1,14 @@
 # rattle-roaringbitmap
 
+[![CI](https://github.com/OnlyMyRailgun/rattle-roaringbitmap/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/OnlyMyRailgun/rattle-roaringbitmap/actions/workflows/ci.yml)
+
 用 [Rattle](https://github.com/anthropics/rattle) 实现的 32 位 Roaring 位图。支持增删查、并集、交集、差集和升序导出。[英文文档](README.md)包含示例、工具链版本和校验值。
 
 每个整数的高 16 位决定它属于哪个容器。低 16 位先存入有序数组。同一个容器插入第 4,097 个不同的值时，存储切换为 8 KiB 位图。删回 4,096 个值时，再转回数组。可以用 `container_counts()` 查看两类容器的数量。
 
 ## 复现
+
+每次推送到 `main` 或提交、更新拉取请求时，[GitHub Actions](.github/workflows/ci.yml) 都会依次运行 `make check` 和 `make release`。也可以在 Actions 页面手动触发。
 
 在支持 AVX2 的 x86-64 Linux 上，准备 Bash、Make、Python 3 和 rustc。将 [rattleup 的社区预编译包](https://github.com/mikamika06/rattleup/releases/tag/rattle-3237c1496) 解压到项目的同级目录。仅在信任发布者的环境中使用该工具链。
 

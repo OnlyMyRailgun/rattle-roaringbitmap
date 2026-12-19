@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Rattle proofs and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check runner prerequisites
+        run: |
+          grep -qw avx2 /proc/cpuinfo || { echo "::error::Rattle requires AVX2"; exit 1; }
+          rustc --version
+          python3 --version
+
+      - name: Download and verify the Rattle toolchain
+        working-directory: ${{ runner.temp }}
+        env:
+          BUNDLE_SHA256: fd8940895869c128ae6f43b01366ef292168f139a247633582601b729179fcca
+        run: |
+          curl --fail --show-error --silent --location --retry 3 --max-time 300 \
+            --output rattle.tar.gz \
+            https://github.com/mikamika06/rattleup/releases/download/rattle-3237c1496/rattle-x86_64-linux.tar.gz
+          echo "$BUNDLE_SHA256  rattle.tar.gz" | sha256sum --check
+          tar -xzf rattle.tar.gz
+          echo "RATTLE_HOME=$RUNNER_TEMP/rattle-x86_64-linux" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/rattle-x86_64-linux/bin" >> "$GITHUB_PATH"
+
+      - name: Check proofs, native assertions, differential tests and proof rejection
+        run: make check
+
+      # Both native builds use the same rattle-run output directory.
+      - name: Run optimized native checks
+        run: make release

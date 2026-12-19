@@ -1,5 +1,7 @@
 # rattle-roaringbitmap
 
+[![CI](https://github.com/OnlyMyRailgun/rattle-roaringbitmap/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/OnlyMyRailgun/rattle-roaringbitmap/actions/workflows/ci.yml)
+
 A 32-bit [Roaring bitmap](https://roaringbitmap.org/) in [Rattle](https://github.com/anthropics/rattle), with machine-checked AnTT proofs for the dense bit operations. [中文说明](README.zh-CN.md)
 
 A bitmap stores unsigned integers in ascending order without duplicates. The high 16 bits select a container. Up to 4,096 low values fit in a sorted array of `u16`. Adding the 4,097th value switches that container to 1,024 `u64` words. Removing a value switches it back at 4,096. Empty containers disappear.
@@ -24,6 +26,8 @@ assert_eq!(a.union(&b).len(), 3);
 `insert` and `remove` report whether membership changed. `contains`, `is_empty` and `len` query the set. The length is a `u64` so the full 32-bit domain fits. `container_counts()` returns the number of array and bitmap containers, in that order. Binary operations return new sets. `to_vec()` allocates space for every member.
 
 ## Run the checks
+
+[GitHub Actions](.github/workflows/ci.yml) runs `make check` and then `make release` on pull requests and pushes to `main`. You can also start a run from the Actions tab.
 
 The tested setup uses x86-64 Linux with AVX2, Bash, Make, Python 3, rustc 1.93.1, and the community [rattleup bundle](https://github.com/mikamika06/rattleup/releases/tag/rattle-3237c1496) for upstream [3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56). The bundle contains a compiler and prebuilt logic. Use it only if you trust its publisher. The SHA-256 of the tested `rattle-x86_64-linux.tar.gz` was `fd8940895869c128ae6f43b01366ef292168f139a247633582601b729179fcca`.
 
