@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/actions/workflows/ci.yml"><img src="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   · <a href="README.zh-CN.md">中文</a>
-  · <a href="bench/README.md">Benchmarks</a>
+  · <a href="bench/SIMD.md">Benchmarks</a>
   · <a href="proofs/Lib.antt">Proofs</a>
   · <a href="https://github.com/OnlyMyRailgun/rattle-roaringbitmap/releases">Releases</a>
 </p>
@@ -46,6 +46,8 @@ assert_eq!(a.union(&b).len(), 3);
 | Keys and dense operations | Splitting and rejoining keys, word indices, bit masks, boolean set operations and the effect of a single update on every bit | [Contracts](src/word.rt) · [Proofs](proofs/Lib.antt) |
 | Array → bitmap | `pack` produces 1,024 words. Membership matches the input even when values repeat or arrive out of order. | [Loop invariants](proofs/Invariants.antt) |
 | Bitmap → array | For a full container, `unpack` emits exactly the represented members, strictly increasing and without duplicates. | [Ordering lemmas](specs/Lib.antt) · [Loop proofs](proofs/Lib.antt) |
+| Dense SIMD | Each result bit across all 1,024 words satisfies union, intersection or difference for valid dense inputs. | [Kernels](src/container/dense.rt) · [Proof](proofs/Dense.antt) |
+| Sparse SIMD | Each lane of the eight-value comparison mask agrees with membership in the other block. Tests cover compaction, block advancement, union and tails. | [Kernels](src/container/sparse.rt) · [Proof](proofs/Sparse.antt) |
 | Public API | Tests cover the switch threshold, counts, directory merges, array search and mixed set operations. An end-to-end correctness proof remains open. | [Native checks](src/main.rt) · [Differential tests](tests/differential.rs) |
 
 **Try breaking a proof.** Change OR to AND and the union contract no longer holds. This animation illustrates the mismatch on eight bits. Run `make rejection` to repeat the actual compiler check on a disposable copy. It also checks that writing every array member to bit zero breaks the packing proof.
@@ -54,16 +56,18 @@ assert_eq!(a.union(&b).len(), 3);
 
 ## Benchmarks
 
-Median microseconds across nine runs on one Xeon Platinum 8592+ CPU, lower is faster. Each row measures a complete workload. All three implementations receive the same inputs.
+The optimized implementation and v0.1.0 ran on identical inputs in rotating order. Times are median microseconds over 12 rounds on one logical CPU of a Xeon Platinum 8592+. Lower is faster.
 
-| Workload | Rattle | roaring-rs 0.12.0 | CRoaring 5.7.0 |
-|---|---:|---:|---:|
-| Census · insert 101,212 sorted values | 588.50 | 649.40 | 437.47 |
-| Census · 100,000 lookups | 956.56 | 290.00 | 816.66 |
-| Census · intersection | 5.75 | 1.85 | 1.22 |
-| Sparse · difference | 606.89 | 54.84 | 23.44 |
+| Input | Operation | v0.1.0 | Rattle SIMD | Speedup |
+|---|---|---:|---:|---:|
+| Sparse | Union | 612.727 | 100.855 | 6.08× |
+| Sparse | Intersection | 601.421 | 49.095 | 12.25× |
+| Sparse | Difference | 609.556 | 49.620 | 12.28× |
+| Census | Union | 5.067 | 3.097 | 1.64× |
+| Census | Intersection | 5.795 | 2.208 | 2.62× |
+| Census | Difference | 5.856 | 2.202 | 2.66× |
 
-Sparse difference took about 26× as long as CRoaring on this input. Profiling the sorted-array merge is a priority. See [all five operations, peak process memory and methodology](bench/README.md) or [download the raw samples](bench/samples.csv).
+The sparse case uses 128 pairs of 512-element containers with 50% overlap. On sparse difference, CRoaring took 23.434 µs and roaring-rs took 54.967 µs. Very small sets can still be slower than v0.1.0. See the [full comparison, limitations and reproduction commands](bench/SIMD.md) and [raw samples](bench/simd-samples.csv).
 
 ## Run the checks
 
@@ -83,14 +87,14 @@ make bench-smoke
 
 | Target | What runs |
 |---|---|
-| `make check` | Library proofs and typing, native tests, five differential tests with 20,000 mixed operations, and two deliberate proof failures |
+| `make check` | Library proofs and typing, native tests, native differential checks including 20,000 mixed operations, and two deliberate proof failures |
 | `make release` | Proved native checks with O3 optimization |
 | `make bench-smoke` | The proved Rattle benchmark driver on synthetic data, checked against Python sets |
 | `make benchmark` | [Full three-way benchmark](bench/README.md#reproduce), with additional C and Rust build dependencies |
 
-The [differential script](scripts/differential.sh) uses rustc to compare the Rust-compatible code with `BTreeSet`. It removes proof annotations in a temporary copy. The library, native tests and Rattle benchmark build directly from the original `.rt` files. For a source-built Rattle checkout, [BUILD.bazel](BUILD.bazel) exposes `//:rattle_roaringbitmap`. [MODULE.bazel](MODULE.bazel) expects upstream at `../rattle`.
+The [Rust oracle](tests/differential.rs) records operations and expected results from `BTreeSet`. The [Rattle driver](tests/differential.rt) replays them in a proved O3 build of the library, checking exact members, sorted order, counts and return values. For a source-built Rattle checkout, [BUILD.bazel](BUILD.bazel) exposes `//:rattle_roaringbitmap`. [MODULE.bazel](MODULE.bazel) expects upstream at `../rattle`.
 
-This research release supports in-memory 32-bit sets. Run containers, portable serialization, 64-bit keys and explicit SIMD remain future work. Rattle is an unaudited research preview. Read its [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) before relying on proofs.
+This research release supports in-memory 32-bit sets. Run containers, portable serialization and 64-bit keys remain future work. Rattle is an unaudited research preview. Read its [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) before relying on proofs.
 
 ## License
 
