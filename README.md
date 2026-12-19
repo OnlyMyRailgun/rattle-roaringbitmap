@@ -19,7 +19,7 @@ An in-memory set of unsigned 32-bit integers built with [Rattle](https://github.
 
 **Switching between sorted arrays and bitmaps preserves every member.** [AnTT](https://github.com/anthropics/rattle/tree/main/antt) checks this property on both conversion loops, along with [selected SIMD operations](#what-antt-checks).
 
-Research software for **x86-64 Linux with AVX2**. The **v0.3.0 development branch** adds [portable serialization and run containers](docs/portable.md). 64-bit keys are outside this release.
+Research software for **x86-64 Linux with AVX2**. **v0.3.0** adds [portable serialization and run containers](docs/portable.md). 64-bit keys are outside this release.
 
 ## Benchmarks
 

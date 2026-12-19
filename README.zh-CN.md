@@ -19,7 +19,7 @@
 
 **数组和位图相互转换时，集合成员保持不变。** [AnTT](https://github.com/anthropics/rattle/tree/main/antt) 已在库的两段转换循环上检查了这条性质，还验证了[部分 SIMD 操作](#证明范围)。
 
-这是面向 **x86-64 Linux（支持 AVX2）** 的研究项目。**v0.3.0 开发分支**新增[标准序列化和游程容器](docs/portable.md)，目前支持 32 位键。
+这是面向 **x86-64 Linux（支持 AVX2）** 的研究项目。**v0.3.0** 新增[标准序列化和游程容器](docs/portable.md)，目前支持 32 位键。
 
 ## 性能实测
 

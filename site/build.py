@@ -16,6 +16,8 @@ ROOT = SITE.parent
 OUTPUT = ROOT / "build" / "site"
 REPO = "https://github.com/OnlyMyRailgun/rattle-roaringbitmap"
 BASE = "https://onlymyrailgun.github.io/rattle-roaringbitmap/"
+# The published performance measurements and essay refer to v0.2.0.
+RELEASE = "v0.3.0"
 VIEWS = (("index.html", "zh.html"), ("article.html", "article.zh.html"))
 
 
@@ -91,7 +93,8 @@ def page(chinese, story, data):
     if story:
         summary = ('Why the outcome of a set difference benchmark depends on the distribution of integers.',
                    '为什么整数的分布会改变集合运算的性能排名和证明范围？')[chinese]
-    common = dict(icons(), repo=REPO, code=REPO+'/blob/v0.2.0', essay=essay, home=home,
+    source_version = 'v0.2.0' if story else RELEASE
+    common = dict(icons(), repo=REPO, code=REPO+'/blob/'+source_version, release=RELEASE, essay=essay, home=home,
                   essay_title=essay_title, comparison=comparison(chinese, data))
     if story:
         body = read(('essay.en.html', 'essay.zh.html')[chinese])

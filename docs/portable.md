@@ -1,6 +1,6 @@
 # Portable Roaring bitmaps
 
-The v0.3.0 development branch implements the [32-bit Roaring portable format](https://github.com/RoaringBitmap/RoaringFormatSpec/blob/e7b5d62c8c0535b469a5831b392c3d8bc7c7dfba/README.md#standard-32-bit-roaring-bitmap). Values are unsigned. All integers in the stream use little-endian byte order.
+Version 0.3.0 implements the [32-bit Roaring portable format](https://github.com/RoaringBitmap/RoaringFormatSpec/blob/e7b5d62c8c0535b469a5831b392c3d8bc7c7dfba/README.md#standard-32-bit-roaring-bitmap). Values are unsigned. All integers in the stream use little-endian byte order.
 
 ## API
 
