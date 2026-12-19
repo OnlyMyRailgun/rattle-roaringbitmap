@@ -124,16 +124,10 @@ impl Container {
     fn normalize(&mut self) {
         match &self.store {
             Store::Array(values) if self.count > ARRAY_LIMIT => {
-                let mut words = vec![0u64; WORDS];
-                for &x in values {
-                    word::set(&mut words, x);
-                }
-                self.store = Store::Bitmap(words);
+                self.store = Store::Bitmap(word::pack(values));
             }
             Store::Bitmap(words) if self.count <= ARRAY_LIMIT => {
-                let mut values = Vec::with_capacity(self.count);
-                visit_words(words, |x| values.push(x));
-                self.store = Store::Array(values);
+                self.store = Store::Array(word::unpack(words, self.count));
             }
             _ => {}
         }

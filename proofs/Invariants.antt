@@ -1,0 +1,40 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rattle_roaringbitmap.crate.given use word-pack-given, word-append_word-given, word-unpack-given
+from Rattle.rattle_roaringbitmap.specs use member, in_array, ordered
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌*◌, ◌+◌, ◌<◌
+from native.Bits use test_bit
+from native.Bool use eqb, ltb
+from native.List use length, get_or
+from std.Bool use true, ◌||◌, ◌&&◌
+from std.Path use ◌≡◌
+
+-- Emitted bits and unread values together denote the original set.
+abbrev pub word-pack {𝓁} : word-pack-given {𝓁, _}
+word-pack = record {
+  loop-x = λ now. (length now.words ≡ 1024) × ((y : ℕ) →
+      (member (λ i. get_or now.words i 0) y || in_array now.x-iterator y) ≡ in_array now.values.now y);
+}
+
+-- All unread bits are greater than every value already emitted. Clearing
+-- the least set bit also decreases the unsigned word, the loop measure.
+abbrev pub word-append_word {𝓁} : word-append_word-given {𝓁, _}
+word-append_word = record {
+  loop-bits = λ now. ((x : ℕ) →
+      (in_array now.values.old x || (eqb (x / 64) now.i && test_bit now.bits (x % 64)))
+      ≡ (in_array now.args.values.old x || (eqb (x / 64) now.i && test_bit now.args.bits (x % 64))))
+      × ordered now.values.old (now.i * 64 + 64)
+      × ((j : ℕ) → j < 64 → test_bit now.bits j ≡ true → ordered now.values.old (now.i * 64 + j));
+  loop-bits-measure = λ now. now.bits;
+}
+
+-- Before word i, the array is exactly the sorted prefix below 64*i.
+abbrev pub word-unpack {𝓁} : word-unpack-given {𝓁, _}
+word-unpack = record {
+  loop-i = λ now. ((x : ℕ) →
+      in_array now.values x ≡ (ltb (x / 64) now.i && member (λ i. get_or now.words.now i 0) x))
+      × ordered now.values (now.i * 64);
+}

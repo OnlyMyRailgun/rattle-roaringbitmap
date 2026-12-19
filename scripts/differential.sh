@@ -10,12 +10,11 @@ trap 'rm -rf "$work"' EXIT
 
 for src in src/{lib,bitmap,container,word}.rt; do
     module=$(basename "$src" .rt)
-    sed -e '/^#!\[dialect(Rust)\]$/d' \
+    sed -E -e '/^#!\[dialect\(Rust\)\]$/d' \
         -e '/^#\[total\]$/d' \
-        -e '/^ghost { .* };$/d' \
-        -e '/^    ensures membership { .* }$/d' \
-        -e '/^    panics_only_if { .* }$/d' \
-        -e '/^    ensures { .* }$/d' "$src" > "$work/$module.rs"
+        -e '/^ghost \{ .* \};$/d' \
+        -e '/^    (requires|ensures( [a-z_]+)?|panics_only_if|total_if) \{ .* \}$/d' \
+        "$src" > "$work/$module.rs"
 done
 rustc --edition=2021 --crate-type lib --crate-name rattle_roaringbitmap \
     -C opt-level=2 -C overflow-checks=yes "$work/lib.rs" --out-dir "$work"

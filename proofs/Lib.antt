@@ -3,16 +3,26 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub from Rattle.core.specs.Lemmas.Auto use with_powers as default_tactic
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.rattle_roaringbitmap.crate.needs use
     word-contains-returns-goal, word-union-returns-goal, word-intersection-returns-goal,
     word-difference-returns-goal, word-insert-returns-goal, word-remove-returns-goal,
-    word-has-returns-goal, word-set-returns-clause-membership-goal, word-clear-returns-clause-membership-goal
+    word-has-returns-goal, word-set-returns-clause-membership-goal,
+    word-clear-returns-clause-membership-goal, word-pack-loop-x-init-goal,
+    word-pack-loop-x-preserved-goal, word-pack-returns-clause-membership-goal,
+    word-append_word-loop-bits-preserved-goal, word-append_word-returns-clause-membership-goal,
+    word-unpack-loop-i-init-goal, word-unpack-loop-i-preserved-goal
+from Rattle.rattle_roaringbitmap.specs use in_array, in_array_push, member, ordered_empty, ordered_push
 from native.Bits use
-    bit_and-two-pow, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit-two-pow, two-pow-pos
+    bit_and-two-pow, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or,
+    test_bit-mod-two-pow, test_bit-suc, test_bit-two-pow, test_bit-zero, test_bit_def,
+    two-pow-pos, zero-test_bit
+from native.Bool use ltb
+from native.List use
+    get_elem?-eq-get_or, get_or-eq_default, get_or-replicate, get_or-set-ne, get_or-set_same
 from native.Nat use mod-eq_of_lt
-from Prim.Native.Nat use ◌%◌, ◌/◌
-from Rattle.rattle_roaringbitmap.specs use member
-from native.List use get_elem?-eq-get_or, get_or-set_same, get_or-set-ne
+from std.Bool use false, true, ◌&&◌
+from std.Path use ◌≡◌
 
 pub word-contains-returns {𝓁} : word-contains-returns-goal {𝓁}
 word-contains-returns known =
@@ -62,3 +72,64 @@ word-clear-returns-clause-membership k x =
         get_or-set_same old i bits 0 k.check_bound.ensures.value,
         get_or-set-ne old i (x / 64) bits 0,
         k.remove-words.ensures.value (x % 64) omega)
+
+pub word-pack-loop-x-init {𝓁} : word-pack-loop-x-init-goal {𝓁}
+unfolding member
+word-pack-loop-x-init k =
+    (k.vec!from_zero-words.ensures.len, λ y. grind_qf (
+        get_or-replicate {A = ℕ} 0 0 {i = y / 64} 1024,
+        get_or-eq_default k.vec!from_zero-words.result 0 {n = y / 64},
+        zero-test_bit (y % 64)))
+
+pub word-pack-loop-x-preserved {𝓁} : word-pack-loop-x-preserved-goal {𝓁}
+unfolding in_array
+word-pack-loop-x-preserved k =
+    (grind_qf, λ y. grind_qf (k.loop-x.invariant.1 y, k.set.ensures.membership y))
+
+pub word-pack-returns-clause-membership {𝓁} : word-pack-returns-clause-membership-goal {𝓁}
+unfolding in_array
+word-pack-returns-clause-membership k y = grind_qf (k.loop-x.invariant.1 y)
+
+-- Subtraction borrows through the trailing zeroes. Higher digits are unchanged.
+above_lowest : (n k j : ℕ) →
+    ((i : ℕ) → i < k → test_bit n i ≡ false) → test_bit n k ≡ true →
+    (test_bit n j && test_bit (n - 1) j) ≡ (ltb k j && test_bit n j)
+above_lowest n zero zero below one = grind_qf (test_bit-zero n, test_bit-zero (n - 1))
+above_lowest n zero (suc j) below one = grind_qf (test_bit-zero n, test_bit-suc n j, test_bit-suc (n - 1) j)
+above_lowest n (suc k) zero below one = grind_qf (below 0)
+above_lowest n (suc k) (suc j) below one =
+    let rest = above_lowest (n / 2) k j
+      (λ i h. grind_qf (test_bit-suc n i, below (suc i))) (grind_qf (test_bit-suc n k)) in
+    grind_qf (below 0, test_bit-zero n, test_bit-suc n j, test_bit-suc (n - 1) j)
+
+pub word-append_word-loop-bits-preserved {𝓁} : word-append_word-loop-bits-preserved-goal {𝓁}
+word-append_word-loop-bits-preserved k =
+    let n = k.loop-bits.bits in
+    let t = k.trailing_zeros-k.result in
+    let z = k.trailing_zeros-k.ensures.value in
+    let found = z.below_one omega in
+    let value = k.args.i * 64 + t in
+    let fits : value % 2 ^ 16 ≡ value = omega in
+    let prefix = k.loop-bits.invariant.2 t found.0 (grind_qf (test_bit_def n t)) in
+    let low = λ (j : ℕ). above_lowest n t j
+      (λ i h. grind_qf (test_bit-mod-two-pow t n i, zero-test_bit i))
+      (grind_qf (test_bit_def n t)) in
+    ((λ x. rw (k.push.ensures.value, in_array_push, k.bits.is, test_bit-bit_and)
+        (grind_qf (k.loop-bits.invariant.0 x, low (x % 64), test_bit_def n t,
+          test_bit-mod-two-pow t n (x % 64), zero-test_bit (x % 64)))),
+      rw (k.push.ensures.value, fits) (ordered_push _ _ _ prefix omega),
+      λ j h one. rw (k.push.ensures.value, fits)
+        (ordered_push _ _ _ prefix (grind_qf (low j, test_bit-bit_and n (n - 1) j))))
+
+pub word-append_word-returns-clause-membership {𝓁} : word-append_word-returns-clause-membership-goal {𝓁}
+word-append_word-returns-clause-membership k x = grind_qf (k.loop-bits.invariant.0 x, zero-test_bit (x % 64))
+
+pub word-unpack-loop-i-init {𝓁} : word-unpack-loop-i-init-goal {𝓁}
+unfolding in_array
+word-unpack-loop-i-init k = rw k.with_capacity-values.ensures.value (grind_qf, ordered_empty 0)
+
+pub word-unpack-loop-i-preserved {𝓁} : word-unpack-loop-i-preserved-goal {𝓁}
+unfolding member
+word-unpack-loop-i-preserved k =
+    ((λ x. grind_qf (k.loop-i.invariant.0 x, k.append_word.ensures.membership x,
+      get_elem?-eq-get_or k.args.words.now 0 k.check_bound.ensures.value)), grind_qf)

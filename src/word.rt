@@ -105,6 +105,7 @@ pub fn has(words: &[u64], low: u16) -> bool
 }
 
 pub fn set(words: &mut [u64], low: u16)
+    total_if { ⊤ }
     panics_only_if { length words.old < 1024 }
     ensures { length words.new ≡ length words.old }
     ensures membership { (x : ℕ) → member (λ i. get_or words.new i 0) x ≡ (eqb x low || member (λ i. get_or words.old i 0) x) }
@@ -120,4 +121,46 @@ pub fn clear(words: &mut [u64], low: u16)
 {
     let i = index(low);
     words[i] = remove(words[i], low);
+}
+
+/// Keep exactly the members of the input, even with unsorted or repeated lows.
+#[total]
+pub fn pack(values: &[u16]) -> Vec<u64>
+    ensures { length result ≡ 1024 }
+    ensures membership { (x : ℕ) → member (λ i. get_or result i 0) x ≡ specs.in_array values.now x }
+{
+    let mut words = vec![0u64; 1024];
+    for &x in values {
+        set(&mut words, x);
+    }
+    words
+}
+
+#[total]
+fn append_word(values: &mut Vec<u16>, i: usize, mut bits: u64)
+    requires { i < 1024 }
+    requires { specs.ordered values.old (i * 64) }
+    ensures ordered { specs.ordered values.new (i * 64 + 64) }
+    ensures membership { (x : ℕ) → specs.in_array values.new x ≡ (specs.in_array values.old x || (eqb (x / 64) i && test_bit bits (x % 64))) }
+{
+    while bits != 0 {
+        let k = bits.trailing_zeros();
+        values.push((i * 64 + k as usize) as u16);
+        bits &= bits - 1;
+    }
+}
+
+/// Enumerate the set bits of one container in ascending order.
+/// Capacity is a hint and does not affect membership.
+pub fn unpack(words: &[u64], capacity: usize) -> Vec<u16>
+    total_if { ⊤ }
+    panics_only_if { length words.now < 1024 }
+    ensures ordered { specs.ordered result 65536 }
+    ensures membership { (x : ℕ) → x < 65536 → specs.in_array result x ≡ member (λ i. get_or words.now i 0) x }
+{
+    let mut values = Vec::with_capacity(capacity);
+    for i in 0..1024 {
+        append_word(&mut values, i, words[i]);
+    }
+    values
 }

@@ -8,8 +8,9 @@ from native.Bits use
     test_bit-two-pow, zero-test_bit
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl, ◌≡◌
+from Prim use Unit, tt
 
 -- The high half selects a container, the low half selects a bit.
 pub split_u32 : (x : ℕ) → x < 4294967296 →
@@ -66,7 +67,7 @@ unfolding member difference
 member_difference a b x = simp (test_bit-bit_and, test_bit-bit_not) grind_qf
 
 -- The array model uses linear membership, independently of the dense model.
-pub in_array : List ℕ → ℕ → Bool
+unfoldable pub in_array : List ℕ → ℕ → Bool
 in_array [] y = false
 in_array (x ∷ xs) y = eqb y x || in_array xs y
 
@@ -105,3 +106,32 @@ unpack_range w start (suc count) y =
 pub unpack_preserves : (w : Words) (y : ℕ) → y < 65536 →
     in_array (unpack w 0 65536) y ≡ member w y
 unpack_preserves w y h = rw (unpack_range w 0 65536 y) grind_qf
+
+pub in_array_push : (xs : List ℕ) (x y : ℕ) →
+    in_array (xs ++ [ x ]) y ≡ (in_array xs y || eqb y x)
+unfolding in_array
+in_array_push [] x y = grind_qf
+in_array_push (z ∷ zs) x y = grind_qf (in_array_push zs x y)
+
+-- A sorted array contains each value once. The upper bound is exclusive.
+unfoldable pub increasing : List ℕ → Type 0
+increasing [] = Unit {0}
+increasing (x ∷ xs) = ((y : ℕ) → in_array xs y ≡ true → x < y) × increasing xs
+
+abbrev pub ordered : List ℕ → ℕ → Type 0
+ordered xs bound = increasing xs × ((y : ℕ) → in_array xs y ≡ true → y < bound)
+
+pub ordered_empty : (bound : ℕ) → ordered [] bound
+unfolding increasing in_array
+ordered_empty bound = (tt, grind_qf)
+
+increasing_push : (xs : List ℕ) (x : ℕ) → ordered xs x → increasing (xs ++ [ x ])
+unfolding increasing in_array
+increasing_push [] x old = (grind_qf, tt)
+increasing_push (z ∷ zs) x old =
+    ((λ y has. grind_qf (old.0.0 y, old.1 z, in_array_push zs x y)),
+     increasing_push zs x (old.0.1, λ y has. grind_qf (old.1 y)))
+
+pub ordered_push : (xs : List ℕ) (x bound : ℕ) → ordered xs x → x < bound → ordered (xs ++ [ x ]) bound
+ordered_push xs x bound old less =
+    (increasing_push xs x old, λ y has. grind_qf (in_array_push xs x y, old.1 y))

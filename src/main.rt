@@ -88,8 +88,26 @@ fn check_dense() {
     assert_eq!(either.to_vec().last(), Some(&u32::MAX));
 }
 
+fn check_conversions() {
+    // A pack/unpack round trip also sorts and deduplicates unsorted lows.
+    let values = [u16::MAX, 64, 0, 63, 64, 0, 32768, u16::MAX];
+    let words = word::pack(&values);
+    assert_eq!(words.len(), 1024);
+    assert_eq!(word::unpack(&words, 0), vec![0u16, 63, 64, 32768, u16::MAX]);
+    assert!(word::unpack(&word::pack(&[]), 20).is_empty());
+
+    let full = vec![u64::MAX; 1024];
+    let all = word::unpack(&full, 1);
+    assert_eq!(all.len(), 65536);
+    for i in 0usize..65536 {
+        assert_eq!(all[i] as usize, i);
+    }
+    assert_eq!(word::pack(&all), full);
+}
+
 fn main() {
     check_boundaries();
     check_switches();
     check_dense();
+    check_conversions();
 }
